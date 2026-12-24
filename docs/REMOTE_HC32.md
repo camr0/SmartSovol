@@ -44,8 +44,12 @@ Results:
   edits add no Flash wear. A power cut before that checkpoint resumes the
   previously saved values, which can mean the earlier temperature or a longer
   remaining time. Both were valid settings, and resume runs the same safety checks.
-- The command read in the first completed exchange after boot is ignored (see
+- A command runs only if it echoes this boot's `boot_id` (see
   [PROTOCOL.md](PROTOCOL.md)).
+- `boot_id` mixes eight plate-ADC reads, the SysTick counter phase and the
+  millisecond count at the first exchange, which varies with sensor timing.
+  None is a strong random source; together two boots collide rarely, and a
+  collision only matters if a stale command is pending across that reboot.
 - A successful `START` or edit clicks the beeper like a key press. An edit keeps
   any menu the person at the panel has open. If they then start that draft, it
   replaces the remote values.
@@ -112,9 +116,9 @@ due during an exchange is late by at most that exchange.
 | | text | data | bss |
 |---|---|---|---|
 | upstream 1.5.1 | 13420 | 4 | 248 |
-| with remote link | 14872 | 4 | 264 |
+| with remote link | 15020 | 4 | 268 |
 
-+1452 bytes Flash (image ends near 0x3A1C, limit 0x7000) and +16 bytes static
++1600 bytes Flash (image ends near 0x3AB0, limit 0x7000) and +20 bytes static
 RAM. An exchange adds about 100 bytes of stack buffers. No heap.
 
 ## Build and test
@@ -128,14 +132,12 @@ explicitly and will not link this tree.
 The protocol has no authentication; anything that can drive the ESP32 can start
 the heater within the limits above.
 
-A command can still run twice if the HC32 reboots before its first ack ever
-reached the ESP32, or if the ESP32 misses the first status frame after the
-reboot. An ESP32 that reboots and reuses the last `seq` has that command ignored
-until it times out. A client that repeats `START` writes Flash every time.
+An ESP32 that reboots and reuses the last `seq` has that command ignored until
+it times out. A client that repeats `START` writes Flash every time.
 
 To verify on the dryer:
 
-1. Exchange duration on a scope (34 data bytes, unmeasured; likely tens of ms),
+1. Exchange duration on a scope (38 bytes on the wire, unmeasured; likely tens of ms),
    and that buttons, beeps and display still feel normal.
 2. Status and acks arrive reliably. The ESP32 disables clock stretching, so the
    500-poll budget is only a guard.
@@ -143,3 +145,4 @@ To verify on the dryer:
    the chamber sensors would fail and heating would stop.
 4. No E6 with the ESP32 connected, absent, and reset mid-transfer.
 5. Remote start from `OFF`, stop, edits, and resume after a power cut.
+6. `boot_id` differs between power cycles and between resets.

@@ -32,10 +32,11 @@ button{padding:.4rem 1rem;margin:.3rem .3rem 0 0}
 <details><summary>Settings</summary>
 <form id="settings">
 <p>The start profile is also used by Moonraker and MQTT.</p>
-<label>Start temp, &deg;C <input name="temp_c" type="number" min="40" max="70" step="5"></label>
-<label>Start time, min <input name="minutes" type="number" min="60" max="5760" step="60"></label>
-<label>Start fan, % <input name="fan_pct" type="number" min="10" max="100" step="10"></label>
+<label>Start temp, &deg;C <select name="temp_c"></select></label>
+<label>Start time, hours <select name="minutes"></select></label>
+<label>Start fan, % <select name="fan_pct"></select></label>
 <label>Hostname <input name="hostname" maxlength="32"></label>
+<p>Changing the broker or port clears the stored MQTT login: enter the password again.</p>
 <label>MQTT broker <input name="mqtt_host" placeholder="empty = off"></label>
 <label>MQTT port <input name="mqtt_port" type="number"></label>
 <label>MQTT user <input name="mqtt_user" autocomplete="off"></label>
@@ -45,10 +46,16 @@ button{padding:.4rem 1rem;margin:.3rem .3rem 0 0}
 </form></details>
 <script>
 const $=id=>document.getElementById(id);
-function options(id,list,value){for(const v of list)$(id).add(new Option(v,v));$(id).value=value}
-options('temp_c',[40,45,50,55,60,65,70],50);
-options('hours',[1,2,3,4,5,6,8,10,12,18,24,32,48,72,96],6);
-options('fan_pct',[10,20,30,40,50,60,70,80,90,100],100);
+const temps=[40,45,50,55,60,65,70],hours=[1,2,3,4,5,6,8,10,12,18,24,32,48,72,96],
+  fans=[10,20,30,40,50,60,70,80,90,100];
+function options(el,list,value,scale=1){for(const v of list)el.add(new Option(v,v*scale));el.value=value*scale}
+options($('temp_c'),temps,50);
+options($('hours'),hours,6);
+options($('fan_pct'),fans,100);
+const form=$('settings').elements;
+options(form.temp_c,temps,50);
+options(form.minutes,hours,6,60);
+options(form.fan_pct,fans,100);
 async function post(url,body){
   $('msg').textContent='...';
   try{
@@ -68,7 +75,7 @@ $('settings').onsubmit=e=>{
   const body={};
   for(const el of e.target.elements){
     if(!el.name||(el.type==='password'&&!el.value))continue;
-    body[el.name]=el.type==='number'?+el.value:el.value;
+    body[el.name]=el.type==='number'||el.tagName==='SELECT'?+el.value:el.value;
   }
   post('/api/settings',body);
 };
@@ -90,7 +97,7 @@ async function refresh(){
   }));
 }
 fetch('/api/settings').then(r=>r.json()).then(s=>{
-  for(const el of $('settings').elements)if(el.name in s)el.value=s[el.name];
+  for(const el of form)if(el.name in s)el.value=s[el.name];
 });
 refresh();setInterval(refresh,2000);
 </script></body></html>

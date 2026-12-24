@@ -6,13 +6,27 @@
 /* I2C master side of docs/PROTOCOL.md. Losing the link changes nothing. */
 static uint32_t next_at;
 static uint8_t frame_seq, ack_seq, ack_result;
-static bool synced; /* one exchange has completed since boot */
+static uint16_t boot_id; /* 0 until the first exchange */
 
 void remote_init(uint32_t now) {
     next_at = now + SH01R_POLL_MS;
     frame_seq = ack_seq = 0u;
     ack_result = SH01R_RES_NONE;
-    synced = false;
+    boot_id = 0u;
+}
+/* Tells the ESP32 that we rebooted, and it us that a command was made since.
+ * Mixed from plate-ADC noise, SysTick phase and the time of the first
+ * exchange. Never 0. */
+static uint16_t pick_boot_id(void) {
+    uint32_t mix = hal_boot_entropy();
+    for (unsigned i = 0u; i < 8u; ++i) {
+        uint16_t adc = 0u;
+        (void)hal_adc(&adc);
+        mix = (mix ^ adc) * 16777619u; /* FNV prime */
+    }
+    mix = (mix ^ hal_millis()) * 16777619u;
+    uint16_t id = (uint16_t)(mix ^ (mix >> 16));
+    return id ? id : 1u;
 }
 void remote_task(uint32_t now) {
     sh01r_status_t status;
@@ -20,6 +34,8 @@ void remote_task(uint32_t now) {
     uint8_t out[SH01R_STATUS_LEN], in[SH01R_CMD_LEN];
     if ((int32_t)(now - next_at) < 0 || !sensor_bus_idle())
         return;
+    if (!boot_id)
+        boot_id = pick_boot_id();
     controller_status(now, &status);
     status.chamber_c_x10 = SH01R_TEMP_UNKNOWN;
     status.humidity_x10 = SH01R_U16_UNKNOWN;
@@ -30,6 +46,7 @@ void remote_task(uint32_t now) {
         status.flags |= sensor_source() == SENSOR_SHT4X ? SH01R_FLAG_SENSOR_SHT4X
                                                         : SH01R_FLAG_SENSOR_AHT20;
     }
+    status.boot_id = boot_id;
     status.seq = frame_seq++;
     status.ack_seq = ack_seq;
     status.ack_result = ack_result;
@@ -49,13 +66,8 @@ void remote_task(uint32_t now) {
             bus_recover();
         return;
     }
-    /* The ESP32 loaded this first frame before it could know we rebooted, so it
-     * may be a command already run. By the next one it has seen ack NONE. */
-    if (!synced) {
-        synced = true;
-        return;
-    }
-    if (!sh01r_cmd_unpack(in, &cmd) || cmd.op == SH01R_OP_NOP ||
+    /* A command made before the ESP32 saw this boot's id may already have run. */
+    if (!sh01r_cmd_unpack(in, &cmd) || cmd.op == SH01R_OP_NOP || cmd.boot_echo != boot_id ||
         (ack_result != SH01R_RES_NONE && cmd.seq == ack_seq))
         return;
     ack_seq = cmd.seq;

@@ -15,7 +15,8 @@ struct Settings {
     uint8_t startFanPct = 100;
 
     void load();
-    void save() const;
+    // False if NVS refused any write; what is stored may then be partial.
+    bool save() const;
 };
 
 extern Settings settings;

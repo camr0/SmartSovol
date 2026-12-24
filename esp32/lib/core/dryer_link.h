@@ -23,6 +23,10 @@ enum class Outcome : uint8_t {
 
 const char *outcomeName(Outcome o);
 
+// The start profiles the dryer supports (docs/REMOTE_HC32.md), so a bad one
+// can be refused before it is stored or sent.
+bool validStart(long tempC, long minutes, long fanPct);
+
 struct CommandRecord {
     uint32_t id = 0;  // counts accepted commands, 0 = none
     uint8_t op = SH01R_OP_NOP;
@@ -53,8 +57,7 @@ public:
     uint32_t lastRxMs() const { return lastRxMs_; }
     uint32_t framesOk() const { return framesOk_; }
     uint32_t framesBad() const { return framesBad_; }
-    // Reboots seen as the ack state resetting; one before the dryer's first
-    // ack can't be told apart.
+    // Changes of the dryer's boot id.
     uint32_t dryerReboots() const { return dryerReboots_; }
 
 private:

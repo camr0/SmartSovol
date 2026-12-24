@@ -15,6 +15,10 @@ void SysTick_Handler(void) {
     actuators_tick_1ms();
 }
 uint32_t hal_millis(void) { return ms; }
+/* Sub-millisecond counter phase: one of several weak sources mixed into the
+ * remote link's boot id (remote.c). No uninitialised RAM: avoids relying on
+ * how this part treats never-written SRAM. */
+uint32_t hal_boot_entropy(void) { return SysTick->VAL; }
 void hal_delay_us(uint32_t us) {
     uint32_t n = (SystemCoreClock + 999999u) / 1000000u;
     if (!n)

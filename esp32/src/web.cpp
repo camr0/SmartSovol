@@ -245,6 +245,14 @@ void postSettings() {
     next.mqttUser = body["mqtt_user"] | next.mqttUser;
     next.mqttPass = body["mqtt_pass"] | next.mqttPass;
     next.otaPass = body["ota_pass"] | next.otaPass;
+    // Stored credentials belong to the broker they were entered for: never
+    // send them to another one.
+    if (next.mqttHost != settings.mqttHost || next.mqttPort != settings.mqttPort) {
+        if (!body["mqtt_user"].is<const char *>())
+            next.mqttUser = "";
+        if (!body["mqtt_pass"].is<const char *>())
+            next.mqttPass = "";
+    }
     Command start{};
     if (!validHostname(next.hostname) || next.mqttPort == 0 || next.mqttHost.length() > 253 ||
         parseStart(body.as<JsonVariantConst>(), start) != Outcome::Ok) {
@@ -259,9 +267,15 @@ void postSettings() {
                          next.mqttPort != settings.mqttPort ||
                          next.mqttUser != settings.mqttUser ||
                          next.mqttPass != settings.mqttPass || next.otaPass != settings.otaPass;
-    settings = next;
-    settings.save();
     JsonDocument doc;
+    if (!next.save()) {
+        // Keep running on the old settings.
+        doc["saved"] = false;
+        doc["error"] = "could not write settings to flash";
+        sendJson(500, doc);
+        return;
+    }
+    settings = next;
     doc["saved"] = true;
     doc["restarting"] = restart;
     sendJson(200, doc);

@@ -31,6 +31,8 @@ Outcome parseStart(JsonVariantConst body, Command &out) {
         if (o != Outcome::Ok)
             return o;
     }
+    if (!validStart(temp, minutes, fan))
+        return Outcome::BadRange;
     out = {SH01R_OP_START, static_cast<uint8_t>(temp), static_cast<uint16_t>(minutes),
            static_cast<uint8_t>(fan)};
     return Outcome::Ok;

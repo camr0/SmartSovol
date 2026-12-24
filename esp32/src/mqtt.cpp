@@ -1,8 +1,10 @@
 #include "mqtt.h"
 
 #include <ArduinoJson.h>
-#include <PubSubClient.h>
 #include <WiFi.h>
+#include <mqtt_client.h>
+
+#include <atomic>
 
 #include "commands.h"
 #include "settings.h"
@@ -12,30 +14,35 @@ namespace {
 
 constexpr uint32_t kRetryMs = 30000;
 constexpr uint32_t kRepublishMs = 30000;
-// A retained "start" must not switch the heater on, and PubSubClient hides the
-// retain flag. connect() deletes retained commands before subscribing; messages
-// in the first moments of a session are dropped too, in case the broker
-// refused that.
-constexpr uint32_t kIgnoreAfterConnectMs = 2000;
-const char *const kCommandTopics[] = {"cmd/start", "cmd/stop", "set/temp_c", "set/fan_pct",
-                                      "set/remaining_min"};
 
-WiFiClient net;
-PubSubClient client(net);
+// A command message, passed from the MQTT task to loop().
+struct Message {
+    char suffix[24];  // topic below <base>/
+    char payload[192];
+    size_t len;
+};
+
+esp_mqtt_client_handle_t client;
+QueueHandle_t inbox;
+std::atomic<bool> connected{false};
+std::atomic<uint32_t> session{0};  // counts connections
+uint32_t announced = 0;            // the last session set up by loop()
 String base, deviceId;
-char brokerHost[254];  // PubSubClient keeps the pointer; settings can change
-uint32_t lastAttempt = 0, listeningSince = 0, lastState = 0, seenId = 0;
-bool listening = false;  // the session's first loop() has run
+uint32_t lastState = 0, seenId = 0;
 Outcome seenOutcome = Outcome::None;
 bool available = false;
 String sentState;
 
 String topic(const char *suffix) { return base + "/" + suffix; }
 
+bool publish(const String &t, const char *payload, bool retain) {
+    return esp_mqtt_client_publish(client, t.c_str(), payload, 0, 0, retain) >= 0;
+}
+
 bool publishJson(const String &t, const JsonDocument &doc, bool retain) {
     String body;
     serializeJson(doc, body);
-    return client.publish(t.c_str(), body.c_str(), retain);
+    return publish(t, body.c_str(), retain);
 }
 
 void publishResult(uint8_t op, Outcome o) {
@@ -46,13 +53,13 @@ void publishResult(uint8_t op, Outcome o) {
     sentState = "";  // republish, so Home Assistant sliders snap back
 }
 
-void onMessage(char *t, uint8_t *payload, unsigned len) {
-    if (millis() - listeningSince < kIgnoreAfterConnectMs)
-        return;
-    const String suffix = String(t).substring(base.length() + 1);
+void onMessage(const Message &m) {
+    const String suffix = m.suffix;
+    const char *payload = m.payload;
+    const size_t len = m.len;
     JsonDocument body;
     // Buttons send "PRESS", which doesn't parse: same as an empty body.
-    const bool parsedJson = !deserializeJson(body, reinterpret_cast<const char *>(payload), len);
+    const bool parsedJson = !deserializeJson(body, payload, len);
     Command c{};
     Outcome o = Outcome::BadOp;
     if (suffix == "cmd/start") {
@@ -136,22 +143,43 @@ void announce() {
     button("stop", "Stop");
 }
 
-void connect() {
-    const String will = topic("availability");
-    const char *user = settings.mqttUser.isEmpty() ? nullptr : settings.mqttUser.c_str();
-    const char *pass = user ? settings.mqttPass.c_str() : nullptr;
-    if (!client.connect(deviceId.c_str(), user, pass, will.c_str(), 0, true, "offline")) {
-        log_w("MQTT connect failed, state %d", client.state());
-        return;
+// Runs in the MQTT task: only filters, then queues for loop().
+void onEvent(void *, esp_event_base_t, int32_t id, void *data) {
+    const auto *event = static_cast<esp_mqtt_event_handle_t>(data);
+    if (id == MQTT_EVENT_CONNECTED) {
+        ++session;
+        connected = true;
+    } else if (id == MQTT_EVENT_DISCONNECTED) {
+        connected = false;
+    } else if (id == MQTT_EVENT_DATA) {
+        // A retained message is an old one replayed on subscribe: it must never
+        // switch the heater on.
+        if (event->retain) {
+            log_w("ignored a retained command");
+            return;
+        }
+        Message m{};
+        const size_t skip = base.length() + 1;
+        // Commands are tiny, so anything split over several events is not one.
+        if (event->current_data_offset || event->data_len != event->total_data_len ||
+            static_cast<size_t>(event->data_len) >= sizeof m.payload ||
+            static_cast<size_t>(event->topic_len) <= skip ||
+            static_cast<size_t>(event->topic_len) - skip >= sizeof m.suffix)
+            return;
+        memcpy(m.suffix, event->topic + skip, event->topic_len - skip);
+        memcpy(m.payload, event->data, event->data_len);
+        m.len = event->data_len;
+        if (xQueueSend(inbox, &m, 0) != pdTRUE)
+            log_w("command dropped, queue full");
     }
-    // Before subscribing, so our own empty messages don't come back as commands.
-    for (const char *suffix : kCommandTopics)
-        client.publish(topic(suffix).c_str(), "", true);
-    client.subscribe(topic("cmd/+").c_str());
-    client.subscribe(topic("set/+").c_str());
-    listening = false;
+}
+
+// Once per connection.
+void setupSession() {
+    esp_mqtt_client_subscribe(client, topic("cmd/+").c_str(), 0);
+    esp_mqtt_client_subscribe(client, topic("set/+").c_str(), 0);
     announce();
-    client.publish(will.c_str(), "offline", true);
+    publish(topic("availability"), "offline", true);
     available = false;
     sentState = "";
 }
@@ -166,34 +194,56 @@ void begin() {
     snprintf(id, sizeof id, "smartsovol_%06x",
              static_cast<unsigned>((ESP.getEfuseMac() >> 24) & 0xFFFFFF));
     deviceId = id;
-    strlcpy(brokerHost, settings.mqttHost.c_str(), sizeof brokerHost);
-    client.setServer(brokerHost, settings.mqttPort);
-    client.setBufferSize(1024);
-    client.setSocketTimeout(5);
-    client.setCallback(onMessage);
-    lastAttempt = millis() - kRetryMs;
+    const String will = topic("availability");
+
+    // The client copies every string here, so later settings changes can't
+    // pull the broker address from under it.
+    esp_mqtt_client_config_t config = {};
+    config.host = settings.mqttHost.c_str();
+    config.port = settings.mqttPort;
+    config.transport = MQTT_TRANSPORT_OVER_TCP;
+    config.client_id = deviceId.c_str();
+    if (!settings.mqttUser.isEmpty()) {
+        config.username = settings.mqttUser.c_str();
+        config.password = settings.mqttPass.c_str();
+    }
+    config.lwt_topic = will.c_str();
+    config.lwt_msg = "offline";
+    config.lwt_retain = 1;
+    config.buffer_size = 1024;
+    config.reconnect_timeout_ms = kRetryMs;
+    config.network_timeout_ms = 5000;
+
+    inbox = xQueueCreate(8, sizeof(Message));
+    client = esp_mqtt_client_init(&config);
+    if (!inbox || !client) {
+        log_e("MQTT init failed");
+        return;
+    }
+    esp_mqtt_client_register_event(client, static_cast<esp_mqtt_event_id_t>(ESP_EVENT_ANY_ID),
+                                   onEvent, nullptr);
+    if (esp_mqtt_client_start(client) != ESP_OK)
+        log_e("MQTT start failed");
 }
 
 void loop() {
-    if (settings.mqttHost.isEmpty() || base.isEmpty() || !WiFi.isConnected())
+    if (!client || !inbox)
         return;
-    if (!client.connected()) {
-        if (millis() - lastAttempt >= kRetryMs) {
-            lastAttempt = millis();
-            connect();
-        }
+    Message m;
+    while (xQueueReceive(inbox, &m, 0) == pdTRUE)
+        onMessage(m);
+    if (!connected)
         return;
+    const uint32_t current = session;
+    if (current != announced) {
+        announced = current;
+        setupSession();
     }
-    if (!listening) {
-        listening = true;
-        listeningSince = millis();
-    }
-    client.loop();
 
     const bridge::Snapshot s = bridge::snapshot();
     if (s.online != available) {
         available = s.online;
-        client.publish(topic("availability").c_str(), available ? "online" : "offline", true);
+        publish(topic("availability"), available ? "online" : "offline", true);
         sentState = "";
     }
     // Again if a late ack replaces "unknown" with the real result.
@@ -211,7 +261,7 @@ void loop() {
     serializeJson(doc, body);
     if (body == sentState && millis() - lastState < kRepublishMs)
         return;
-    if (client.publish(topic("state").c_str(), body.c_str(), true)) {
+    if (publish(topic("state"), body.c_str(), true)) {
         sentState = body;
         lastState = millis();
     }

@@ -23,7 +23,7 @@ static unsigned checks, row;
     } while (0)
 
 static uint8_t journal[4096];
-static uint32_t now, flash_writes;
+static uint32_t now, flash_writes, boots;
 static bool heater, light, healthy;
 static uint8_t fan_percent;
 static uint16_t adc_value;
@@ -32,6 +32,7 @@ static uint8_t command_frame[SH01R_CMD_LEN];
 static sh01r_status_t seen;
 
 uint32_t hal_millis(void) { return now; }
+uint32_t hal_boot_entropy(void) { return ++boots; }
 uint32_t flash_hal_read(uint32_t address) {
     uint32_t value;
     memcpy(&value, journal + address - 0x7000u, 4u);
@@ -99,7 +100,7 @@ static void exchange(void) {
     controller_task(now);
 }
 static sh01r_result_t send(uint8_t seq, uint8_t op, uint8_t temp, uint16_t minutes, uint8_t fan) {
-    const sh01r_cmd_t cmd = {seq, op, temp, minutes, fan};
+    const sh01r_cmd_t cmd = {seq, op, temp, minutes, fan, seen.boot_id};
     sh01r_cmd_pack(&cmd, command_frame);
     exchange(); /* executes */
     exchange(); /* reports; the same seq must not run again */
@@ -115,7 +116,7 @@ static void boot(void) {
 static void reboot(void) {
     boot();
     memset(command_frame, 0xFF, sizeof command_frame);
-    exchange(); /* the first one after boot never runs a command */
+    exchange(); /* learns the new boot id */
 }
 typedef enum { OFF, STANDBY, DRYING, FAULTED, HOT, HOT_PLATE, NO_SENSOR } setup_t;
 static void prepare(setup_t setup) {
@@ -143,7 +144,36 @@ static void prepare(setup_t setup) {
     tick(300u);
 }
 
+/* A command runs only if it echoes this boot's id. */
+static void handshake(void) {
+    prepare(STANDBY);
+    const uint16_t before = seen.boot_id;
+    boot();
+    /* Still offered from before the reboot, for as long as the ESP32 misses the
+     * new status frames (e.g. the first is corrupted on the wire). */
+    sh01r_cmd_t cmd = {3u, SH01R_OP_START, 50u, 60u, 50u, before};
+    sh01r_cmd_pack(&cmd, command_frame);
+    for (unsigned i = 0u; i < 3u; ++i) {
+        exchange();
+        CHECK(seen.ack_result == SH01R_RES_NONE && controller_get()->mode != MODE_DRY && !heater);
+    }
+    CHECK(seen.boot_id != 0u && seen.boot_id != before);
+    const uint16_t wrong[] = {0u, (uint16_t)(seen.boot_id ^ 1u)};
+    for (row = 0u; row < sizeof wrong / sizeof wrong[0]; ++row) {
+        cmd.boot_echo = wrong[row];
+        sh01r_cmd_pack(&cmd, command_frame);
+        exchange();
+        exchange();
+        CHECK(seen.ack_result == SH01R_RES_NONE && !heater);
+    }
+    cmd.boot_echo = seen.boot_id;
+    sh01r_cmd_pack(&cmd, command_frame);
+    exchange();
+    CHECK(controller_get()->mode == MODE_DRY);
+}
+
 int main(void) {
+    handshake();
     static const struct {
         setup_t setup;
         uint8_t op, temp;
@@ -213,23 +243,12 @@ int main(void) {
     exchange();
     CHECK(seen.remaining_min == 60u && controller_get()->remaining_s < 3600u - 29u);
     CHECK(send(7u, SH01R_OP_STOP, 0u, 0u, 0u) == SH01R_RES_OK && seen.state == SH01R_STATE_DRYING);
-    const sh01r_cmd_t stop = {8u, SH01R_OP_STOP, 0u, 0u, 0u};
+    const sh01r_cmd_t stop = {8u, SH01R_OP_STOP, 0u, 0u, 0u, seen.boot_id};
     sh01r_cmd_pack(&stop, command_frame);
-    command_frame[7] ^= 1u;
+    command_frame[SH01R_CMD_LEN - 1u] ^= 1u;
     exchange();
     exchange();
     CHECK(seen.ack_seq == 7u && seen.state == SH01R_STATE_DRYING);
-
-    /* A frame still offered from before a reboot is not run by the first
-     * exchange, which is what tells the ESP32 to withdraw it. */
-    prepare(STANDBY);
-    const sh01r_cmd_t stale = {3u, SH01R_OP_START, 50u, 60u, 50u};
-    sh01r_cmd_pack(&stale, command_frame);
-    boot();
-    exchange();
-    CHECK(seen.ack_result == SH01R_RES_NONE && controller_get()->mode != MODE_DRY && !heater);
-    exchange();
-    CHECK(controller_get()->mode == MODE_DRY);
 
     /* A STOP arriving with a fresh overheat reading latches the fault instead of
      * swallowing it, so a later remote START can't resume unacknowledged. */
@@ -281,7 +300,7 @@ int main(void) {
     uint32_t before = controller_get()->remaining_s;
     for (uint8_t i = 0u; i < 20u; ++i) {
         const sh01r_cmd_t edit = {(uint8_t)(20u + i), SH01R_OP_SET_FAN, 0u, 0u,
-                                  i & 1u ? 50u : 60u};
+                                  i & 1u ? 50u : 60u, seen.boot_id};
         sh01r_cmd_pack(&edit, command_frame);
         exchange();
     }

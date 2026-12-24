@@ -34,6 +34,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <driver/gpio.h>
+#include <soc/soc_caps.h>
 
 #include "i2c_hw.h"
 namespace bridge {
@@ -89,7 +90,10 @@ bool startSlave() {
     return true;
 }
 
-// Replaces whatever is in the TX FIFO with the current command frame.
+// Replaces whatever is in the TX FIFO with the current command frame. The whole
+// frame (10 bytes) goes straight into the 32-byte hardware FIFO, none into the
+// core's overflow queue.
+static_assert(SH01R_CMD_LEN <= SOC_I2C_FIFO_LEN, "command must fit the TX FIFO");
 void preload() {
     static uint8_t loaded[SH01R_CMD_LEN];
     uint8_t frame[SH01R_CMD_LEN];

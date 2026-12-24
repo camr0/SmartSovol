@@ -15,8 +15,8 @@ struct Command {
         : op(o), temp_c(t), minutes(m), fan_pct(f) {}
 };
 
-// Ok, BadRange (doesn't fit the frame) or BadOp (malformed request).
-// Which values are actually supported is the dryer's call.
+// Ok, BadRange or BadOp (malformed request). A start profile is checked against
+// the supported sets; for `set` only the frame's limits, the dryer decides.
 Outcome parseStart(JsonVariantConst body, Command &out);  // missing fields: defaults
 Outcome parseSet(const char *field, JsonVariantConst value, Command &out);
 Outcome submit(const Command &c);

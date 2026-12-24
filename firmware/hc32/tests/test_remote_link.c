@@ -27,6 +27,11 @@ static bus_error_t error;
 static unsigned recoveries;
 
 uint32_t hal_millis(void) { return now; }
+uint32_t hal_boot_entropy(void) { return 0u; }
+bool hal_adc(uint16_t *out) {
+    *out = 20480u;
+    return true;
+}
 bus_error_t bus_last_error(void) { return error; }
 void bus_recover(void) { ++recoveries; }
 void bus_stretch_budget(unsigned polls) { budget = polls; }

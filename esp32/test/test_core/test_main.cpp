@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 #include <unity.h>
 
@@ -6,8 +7,10 @@
 void setUp() {}
 void tearDown() {}
 
-static sh01r_status_t dryer(uint8_t ackSeq = 0, uint8_t ackResult = SH01R_RES_NONE) {
+static sh01r_status_t dryer(uint8_t ackSeq = 0, uint8_t ackResult = SH01R_RES_NONE,
+                            uint16_t bootId = 0xBEEF) {
     sh01r_status_t s{};
+    s.boot_id = bootId;
     s.state = SH01R_STATE_DRYING;
     s.chamber_c_x10 = -123;
     s.humidity_x10 = 0x1234;
@@ -45,6 +48,7 @@ static void test_status_decodes_through_link() {
     const sh01r_status_t in = dryer(9, SH01R_RES_OK);
     TEST_ASSERT_TRUE(feed(link, in, 100));
     const sh01r_status_t &out = link.status();
+    TEST_ASSERT_EQUAL_UINT16(0xBEEF, out.boot_id);
     TEST_ASSERT_EQUAL_INT16(-123, out.chamber_c_x10);
     TEST_ASSERT_EQUAL_UINT16(0x1234, out.humidity_x10);
     TEST_ASSERT_EQUAL_UINT16(SH01R_U16_UNKNOWN, out.ntc_adc_x10);
@@ -59,8 +63,8 @@ static void test_bad_frames_are_ignored() {
         const char *name;
         size_t len;
         int corrupt;  // byte index to flip, -1 = none
-    } cases[] = {{"short", 23, -1}, {"long", 25, -1},    {"magic", 24, 0},
-                 {"version", 24, 1}, {"payload", 24, 5}, {"crc", 24, 23}};
+    } cases[] = {{"short", 25, -1}, {"long", 27, -1},    {"magic", 26, 0},
+                 {"version", 26, 1}, {"payload", 26, 7}, {"crc", 26, 25}};
     for (const auto &c : cases) {
         DryerLink link;
         uint8_t raw[SH01R_STATUS_LEN + 1] = {};
@@ -77,7 +81,9 @@ static void test_bad_frames_are_ignored() {
 static void test_command_is_presented() {
     DryerLink link;
     TEST_ASSERT_EQUAL_UINT8(SH01R_OP_NOP, presented(link).op);
+    TEST_ASSERT_EQUAL_UINT16(0, presented(link).boot_echo);
     feed(link, dryer(), 0);
+    TEST_ASSERT_EQUAL_UINT16(0xBEEF, presented(link).boot_echo);
     TEST_ASSERT_TRUE(link.submit(SH01R_OP_START, 50, 360, 100, 1) == Outcome::Pending);
     const sh01r_cmd_t c = presented(link);
     TEST_ASSERT_EQUAL_UINT8(1, c.seq);
@@ -148,32 +154,55 @@ static void test_unacked_command_times_out_and_is_withdrawn() {
 }
 
 // The command under test gets seq 1; the dryer has acked seq 9 before it, or
-// nothing at all.
+// nothing at all. A new boot id means the dryer rebooted.
 static void test_late_ack_and_dryer_reboot() {
     const struct {
         const char *name;
         uint8_t beforeResult;
         uint32_t frameAt;  // past kAckTimeoutMs = after the command expired
         uint8_t ackSeq, ackResult;
+        uint16_t bootId;
         Outcome expect;
         uint32_t reboots;
     } cases[] = {
-        {"late ack", SH01R_RES_OK, 10500, 1, SH01R_RES_OK, Outcome::Ok, 0},
-        {"late refusal", SH01R_RES_OK, 10500, 1, SH01R_RES_FAULT, Outcome::Fault, 0},
-        {"late, other seq", SH01R_RES_OK, 10500, 9, SH01R_RES_OK, Outcome::Unknown, 0},
-        {"reboot while pending", SH01R_RES_OK, 1000, 0, SH01R_RES_NONE, Outcome::Unknown, 1},
-        {"never acked anything", SH01R_RES_NONE, 1000, 0, SH01R_RES_NONE, Outcome::Pending, 0},
+        {"late ack", SH01R_RES_OK, 10500, 1, SH01R_RES_OK, 1, Outcome::Ok, 0},
+        {"late refusal", SH01R_RES_OK, 10500, 1, SH01R_RES_FAULT, 1, Outcome::Fault, 0},
+        {"late, other seq", SH01R_RES_OK, 10500, 9, SH01R_RES_OK, 1, Outcome::Unknown, 0},
+        {"reboot while pending", SH01R_RES_OK, 1000, 0, SH01R_RES_NONE, 2, Outcome::Unknown, 1},
+        {"reboot before the first ack", SH01R_RES_NONE, 1000, 0, SH01R_RES_NONE, 2,
+         Outcome::Unknown, 1},
+        {"ack state alone is no reboot", SH01R_RES_OK, 1000, 0, SH01R_RES_NONE, 1,
+         Outcome::Pending, 0},
     };
     for (const auto &c : cases) {
         DryerLink link;
-        feed(link, dryer(9, c.beforeResult), 0);
+        feed(link, dryer(9, c.beforeResult, 1), 0);
         link.submit(SH01R_OP_STOP, 0, 0, 0, 1);
-        feed(link, dryer(c.ackSeq, c.ackResult), c.frameAt);
-        feed(link, dryer(c.ackSeq, c.ackResult), c.frameAt + 1000);
+        feed(link, dryer(c.ackSeq, c.ackResult, c.bootId), c.frameAt);
+        feed(link, dryer(c.ackSeq, c.ackResult, c.bootId), c.frameAt + 1000);
         TEST_ASSERT_TRUE_MESSAGE(link.last().outcome == c.expect, c.name);
         TEST_ASSERT_EQUAL_UINT32_MESSAGE(c.reboots, link.dryerReboots(), c.name);
+        const sh01r_cmd_t f = presented(link);
+        TEST_ASSERT_EQUAL_UINT16_MESSAGE(c.bootId, f.boot_echo, c.name);
         TEST_ASSERT_EQUAL_UINT8_MESSAGE(
-            c.expect == Outcome::Pending ? SH01R_OP_STOP : SH01R_OP_NOP, presented(link).op, c.name);
+            c.expect == Outcome::Pending ? SH01R_OP_STOP : SH01R_OP_NOP, f.op, c.name);
+    }
+}
+
+static void test_start_profile_validation() {
+    const struct {
+        long temp, minutes, fan;
+        bool valid;
+    } cases[] = {
+        {40, 60, 10, true},    {70, 5760, 100, true}, {50, 1920, 50, true},  {35, 60, 50, false},
+        {75, 60, 50, false},   {52, 60, 50, false},   {50, 0, 50, false},    {50, 90, 50, false},
+        {50, 420, 50, false},  {50, 5820, 50, false}, {50, 60, 0, false},    {50, 60, 55, false},
+        {50, 60, 110, false},
+    };
+    for (const auto &c : cases) {
+        char name[32];
+        snprintf(name, sizeof name, "%ld/%ld/%ld", c.temp, c.minutes, c.fan);
+        TEST_ASSERT_EQUAL_MESSAGE(c.valid, validStart(c.temp, c.minutes, c.fan), name);
     }
 }
 
@@ -202,5 +231,6 @@ int main() {
     RUN_TEST(test_unacked_command_times_out_and_is_withdrawn);
     RUN_TEST(test_late_ack_and_dryer_reboot);
     RUN_TEST(test_offline_detection);
+    RUN_TEST(test_start_profile_validation);
     return UNITY_END();
 }

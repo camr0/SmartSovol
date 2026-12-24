@@ -7,6 +7,8 @@ bool hal_lcd_pins_init(void);
 bool hal_clock_init(void);
 bool hal_clock_ok(void);
 uint32_t hal_millis(void);
+/* Weak, varying value for seeding the boot id; not a random-number generator. */
+uint32_t hal_boot_entropy(void);
 void hal_delay_us(uint32_t us);
 void hal_heater(bool on);
 void hal_fan_percent(uint8_t percent);

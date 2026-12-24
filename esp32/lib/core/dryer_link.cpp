@@ -6,6 +6,16 @@ const char *outcomeName(Outcome o) {
     return names[static_cast<uint8_t>(o)];
 }
 
+bool validStart(long tempC, long minutes, long fanPct) {
+    if (tempC < 40 || tempC > 70 || tempC % 5 || fanPct < 10 || fanPct > 100 || fanPct % 10)
+        return false;
+    static const long durations[] = {1, 2, 3, 4, 5, 6, 8, 10, 12, 18, 24, 32, 48, 72, 96};
+    for (const long hours : durations)
+        if (minutes == hours * 60)
+            return true;
+    return false;
+}
+
 namespace {
 Outcome ackOutcome(uint8_t result) {
     switch (result) {
@@ -25,9 +35,7 @@ bool DryerLink::receive(const uint8_t *data, size_t len, uint32_t now) {
         ++framesBad_;
         return false;
     }
-    // ack_result NONE means the dryer has processed nothing since it booted.
-    const bool rebooted =
-        hasStatus_ && status_.ack_result != SH01R_RES_NONE && s.ack_result == SH01R_RES_NONE;
+    const bool rebooted = hasStatus_ && s.boot_id != status_.boot_id;
     status_ = s;
     hasStatus_ = fresh_ = true;
     lastRxMs_ = now;
@@ -35,9 +43,11 @@ bool DryerLink::receive(const uint8_t *data, size_t len, uint32_t now) {
 
     if (rebooted) {
         ++dryerReboots_;
-        // It may have run the command before rebooting: stop offering it.
+        // It may have run the command before rebooting; either way it won't
+        // now, and no ack for it can still come.
         if (cmd_.op != SH01R_OP_NOP)
             finish(Outcome::Unknown);
+        lateSeq_ = -1;
     } else if (s.ack_result != SH01R_RES_NONE) {
         if (cmd_.op != SH01R_OP_NOP && s.ack_seq == cmd_.seq) {
             finish(ackOutcome(s.ack_result));
@@ -70,7 +80,7 @@ Outcome DryerLink::submit(uint8_t op, uint8_t temp_c, uint16_t minutes, uint8_t 
     // the last seq it processed.
     if (status_.ack_result != SH01R_RES_NONE && seq == status_.ack_seq)
         ++seq;
-    cmd_ = {seq, op, temp_c, minutes, fan_pct};
+    cmd_ = {seq, op, temp_c, minutes, fan_pct, 0};  // echo: see commandFrame()
     lateSeq_ = -1;
     last_.id++;
     last_.op = op;
@@ -79,7 +89,13 @@ Outcome DryerLink::submit(uint8_t op, uint8_t temp_c, uint16_t minutes, uint8_t 
     return Outcome::Pending;
 }
 
-void DryerLink::commandFrame(uint8_t out[SH01R_CMD_LEN]) const { sh01r_cmd_pack(&cmd_, out); }
+void DryerLink::commandFrame(uint8_t out[SH01R_CMD_LEN]) const {
+    sh01r_cmd_t c = cmd_;
+    // A command is only accepted after a status frame, and withdrawn when the
+    // id changes, so this is the id it was made under. 0 = none seen yet.
+    c.boot_echo = hasStatus_ ? status_.boot_id : 0;
+    sh01r_cmd_pack(&c, out);
+}
 
 void DryerLink::finish(Outcome o) {
     const uint8_t seq = cmd_.seq;

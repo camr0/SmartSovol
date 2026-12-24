@@ -30,25 +30,41 @@ void sendError(int code, const char *error) {
     sendJson(code, doc);
 }
 
-// Browsers send Origin on cross-site POSTs; curl and Moonraker don't. This
-// stops a random web page from switching a heater on.
-bool sameOrigin() {
-    const String origin = server.header("Origin");
-    if (origin.isEmpty() || origin == "http://" + server.hostHeader())
+// Refuses other Host names, so a site that rebinds its DNS to our address
+// can't pass for same-origin.
+bool hostAllowed() {
+    String host = server.hostHeader();
+    host.toLowerCase();
+    if (host.endsWith(":80"))
+        host.remove(host.length() - 3);
+    String name = settings.hostname;
+    name.toLowerCase();
+    if (host == name || host == name + ".local" || host == WiFi.localIP().toString() ||
+        ((WiFi.getMode() & WIFI_AP) && host == WiFi.softAPIP().toString()))
         return true;
-    sendError(403, "cross-origin request refused");
+    sendError(403, "unknown host name");
     return false;
 }
 
-bool readBody(JsonDocument &doc) {
-    if (!sameOrigin())
-        return false;
-    const String body = server.arg("plain");
-    // A form-encoded body shows up as args instead of "plain".
-    if (body.isEmpty() && server.args() > 0) {
-        sendError(415, "send JSON with Content-Type: application/json");
+// For anything that changes state. A cross-site page can't send JSON without a
+// CORS preflight, which we never grant; the Origin check backs that up.
+bool writeAllowed() {
+    const String origin = server.header("Origin");
+    if (!origin.isEmpty() && origin != "http://" + server.hostHeader()) {
+        sendError(403, "cross-origin request refused");
         return false;
     }
+    String type = server.header("Content-Type");
+    type.toLowerCase();
+    if (type != "application/json" && !type.startsWith("application/json;")) {
+        sendError(415, "send Content-Type: application/json");
+        return false;
+    }
+    return true;
+}
+
+bool readBody(JsonDocument &doc) {
+    const String body = server.arg("plain");
     if (!body.isEmpty() && (deserializeJson(doc, body) || !doc.is<JsonObject>())) {
         sendError(400, "body must be a JSON object");
         return false;
@@ -65,7 +81,7 @@ int httpCode(Outcome o) {
         case Outcome::Busy: return 409;
         case Outcome::Offline: return 503;
         case Outcome::Pending:
-        case Outcome::Timeout: return 504;
+        case Outcome::Unknown: return 504;
         default: return 502;
     }
 }
@@ -87,7 +103,7 @@ void sendResult(Outcome o) {
     JsonDocument doc;
     // Still pending: it may yet be acked; see last_command in /api/status.
     const bool pending = o == Outcome::Pending;
-    doc["result"] = outcomeName(pending ? Outcome::Timeout : o);
+    doc["result"] = outcomeName(pending ? Outcome::Unknown : o);
     doc["pending"] = pending;
     sendJson(httpCode(o), doc);
 }
@@ -112,6 +128,7 @@ void getStatus() {
         link["age_ms"] = nullptr;
     link["frames_ok"] = s.framesOk;
     link["frames_bad"] = s.framesBad;
+    link["dryer_reboots"] = s.dryerReboots;
     link["uptime_s"] = millis() / 1000;
     link["rssi"] = WiFi.RSSI();
     if (s.hasStatus)
@@ -138,10 +155,7 @@ void postStart() {
     run(parsed, c);
 }
 
-void postStop() {
-    if (sameOrigin())
-        run(Outcome::Ok, {SH01R_OP_STOP});
-}
+void postStop() { run(Outcome::Ok, {SH01R_OP_STOP}); }
 
 void postSet() {
     JsonDocument body;
@@ -173,8 +187,6 @@ void getPower() {
 }
 
 void postPowerOn() {
-    if (!sameOrigin())
-        return;
     const bridge::Snapshot s = bridge::snapshot();
     // Already drying: don't restart (and reset) the running cycle.
     if (s.online && s.status.state == SH01R_STATE_DRYING) {
@@ -191,8 +203,6 @@ void postPowerOn() {
 }
 
 void postPowerOff() {
-    if (!sameOrigin())
-        return;
     const Outcome o = execute({SH01R_OP_STOP});
     if (o == Outcome::Ok)
         sendPower(false);
@@ -236,7 +246,7 @@ void postSettings() {
     next.mqttPass = body["mqtt_pass"] | next.mqttPass;
     next.otaPass = body["ota_pass"] | next.otaPass;
     Command start{};
-    if (!validHostname(next.hostname) || next.mqttPort == 0 ||
+    if (!validHostname(next.hostname) || next.mqttPort == 0 || next.mqttHost.length() > 253 ||
         parseStart(body.as<JsonVariantConst>(), start) != Outcome::Ok) {
         sendError(400, "invalid setting");
         return;
@@ -260,8 +270,6 @@ void postSettings() {
 }
 
 void postWifiReset() {
-    if (!sameOrigin())
-        return;
     JsonDocument doc;
     doc["restarting"] = true;
     sendJson(200, doc);
@@ -270,22 +278,36 @@ void postWifiReset() {
     ESP.restart();
 }
 
+void onGet(const char *uri, void (*handler)()) {
+    server.on(uri, HTTP_GET, [handler] {
+        if (hostAllowed())
+            handler();
+    });
+}
+
+void onPost(const char *uri, void (*handler)()) {
+    server.on(uri, HTTP_POST, [handler] {
+        if (hostAllowed() && writeAllowed())
+            handler();
+    });
+}
+
 }  // namespace
 
 void begin() {
-    static const char *headers[] = {"Origin"};
-    server.collectHeaders(headers, 1);
-    server.on("/", HTTP_GET, [] { server.send_P(200, "text/html", kPage); });
-    server.on("/api/status", HTTP_GET, getStatus);
-    server.on("/api/start", HTTP_POST, postStart);
-    server.on("/api/stop", HTTP_POST, postStop);
-    server.on("/api/set", HTTP_POST, postSet);
-    server.on("/api/power", HTTP_GET, getPower);
-    server.on("/api/power/on", HTTP_POST, postPowerOn);
-    server.on("/api/power/off", HTTP_POST, postPowerOff);
-    server.on("/api/settings", HTTP_GET, getSettings);
-    server.on("/api/settings", HTTP_POST, postSettings);
-    server.on("/api/wifi/reset", HTTP_POST, postWifiReset);
+    static const char *headers[] = {"Origin", "Content-Type"};
+    server.collectHeaders(headers, 2);
+    onGet("/", [] { server.send_P(200, "text/html", kPage); });
+    onGet("/api/status", getStatus);
+    onPost("/api/start", postStart);
+    onPost("/api/stop", postStop);
+    onPost("/api/set", postSet);
+    onGet("/api/power", getPower);
+    onPost("/api/power/on", postPowerOn);
+    onPost("/api/power/off", postPowerOff);
+    onGet("/api/settings", getSettings);
+    onPost("/api/settings", postSettings);
+    onPost("/api/wifi/reset", postWifiReset);
     server.onNotFound([] { sendError(404, "not found"); });
     server.begin();
 }

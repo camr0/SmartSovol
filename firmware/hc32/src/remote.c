@@ -6,11 +6,13 @@
 /* I2C master side of docs/PROTOCOL.md. Losing the link changes nothing. */
 static uint32_t next_at;
 static uint8_t frame_seq, ack_seq, ack_result;
+static bool synced; /* one exchange has completed since boot */
 
 void remote_init(uint32_t now) {
     next_at = now + SH01R_POLL_MS;
     frame_seq = ack_seq = 0u;
     ack_result = SH01R_RES_NONE;
+    synced = false;
 }
 void remote_task(uint32_t now) {
     sh01r_status_t status;
@@ -45,6 +47,12 @@ void remote_task(uint32_t now) {
         /* Free the lines for the sensors if the transfer was cut short. */
         if (error == BUS_SCL_LOW || error == BUS_SDA_LOW)
             bus_recover();
+        return;
+    }
+    /* The ESP32 loaded this first frame before it could know we rebooted, so it
+     * may be a command already run. By the next one it has seen ack NONE. */
+    if (!synced) {
+        synced = true;
         return;
     }
     if (!sh01r_cmd_unpack(in, &cmd) || cmd.op == SH01R_OP_NOP ||

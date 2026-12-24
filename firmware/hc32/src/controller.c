@@ -559,14 +559,26 @@ sh01r_result_t controller_remote(const sh01r_cmd_t *cmd, uint32_t now) {
     /* Refuse before waking the screen or writing Flash. */
     if (safety(now))
         return SH01R_RES_FAULT;
-    /* Repeating the current setting must not wear the journal. */
+    /* Repeating the current setting changes nothing. */
     if ((cmd->op == SH01R_OP_SET_TEMP && target == state.target_c) ||
         (cmd->op == SH01R_OP_SET_FAN && fan == state.fan_percent))
         return SH01R_RES_OK;
-    bool was_drying = state.mode == MODE_DRY;
-    bool latched = was_drying && plate_latched;
-    uint32_t tick = last_second;
-    controller_menu_t menu = state.menu;
+    if (!start) {
+        /* An edit changes RAM only and leaves the timer phase and the panel
+         * user's menu alone. The periodic checkpoint persists it, which spares
+         * the Flash; a power cut before then resumes the previous values. */
+        state.target_c = target;
+        state.hours = hours;
+        state.fan_percent = fan;
+        state.remaining_s = seconds;
+        resumed = false;
+        state.time_screen = false;
+        last_screen = now;
+        dirty = true;
+        hal_click();
+        return SH01R_RES_OK;
+    }
+    bool latched = state.mode == MODE_DRY && plate_latched;
     if (state.mode == MODE_OFF) {
         wake(now);
         if (state.mode == MODE_FAULT)
@@ -577,12 +589,7 @@ sh01r_result_t controller_remote(const sh01r_cmd_t *cmd, uint32_t now) {
         return SH01R_RES_FAULT;
     /* A remote restart must not release the NTC plate hysteresis early. */
     plate_latched = latched;
-    if (!start) {
-        /* An edit leaves the timer phase and the panel user's menu alone. */
-        last_second = tick;
-        state.menu = menu;
-    } else
-        error_view = target_view = false;
+    error_view = target_view = false;
     hal_click();
     return SH01R_RES_OK;
 }

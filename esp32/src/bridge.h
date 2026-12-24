@@ -12,6 +12,7 @@ struct Snapshot {
     CommandRecord last;
     uint32_t ageMs;  // since the last valid status frame
     uint32_t framesOk, framesBad;
+    uint32_t dryerReboots;
 };
 
 // Starts the link task. Independent of loop(), so it keeps running while Wi-Fi

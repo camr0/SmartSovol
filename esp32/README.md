@@ -67,12 +67,19 @@ reachable at boot, the bridge restarts and tries again. *Forget Wi-Fi* in the
 web page reopens the portal.
 
 **There is no login.** Anyone on your network can start the dryer. Don't expose
-the bridge to the internet. Cross-origin browser requests are refused, and the
-dryer's own safety cutoffs apply to every command.
+the bridge to the internet. The dryer's own safety cutoffs apply to every command.
+
+Against hostile web pages (cross-site requests, DNS rebinding):
+
+- Every request must be addressed to `<hostname>.local`, `<hostname>` or the
+  bridge's IP address (optionally with `:80`). Any other `Host`, including a name
+  your router's DNS adds such as `smartsovol.lan`, gets `403`.
+- Every POST needs `Content-Type: application/json`, even without a body, or it
+  gets `415`. A cross-origin `Origin` gets `403`.
 
 ## HTTP API
 
-POST bodies are JSON and need `Content-Type: application/json`.
+POST bodies are JSON. Every POST needs `Content-Type: application/json`.
 
 Command endpoints wait up to 3 s for the dryer's ack and answer
 `{"result":"…","pending":false}`:
@@ -85,8 +92,8 @@ Command endpoints wait up to 3 s for the dryer's ack and answer
 | `fault` | 409 | a fault inhibits heating; clear it at the dryer |
 | `busy` | 409 | another command is still in flight |
 | `bad_op` | 502 | the dryer firmware doesn't know the command |
-| `timeout` | 504 | no ack. With `"pending":true` it is still being offered (up to 10 s); check `last_command` |
-| `offline` | 503 | no status from the dryer for 5 s |
+| `unknown` | 504 | no ack, so it may or may not have run. With `"pending":true` it is still being offered (up to 10 s). `last_command` is updated if an ack arrives, even late |
+| `offline` | 503 | no status from the dryer for 10 s |
 
 Supported values (defined by the dryer firmware, not the bridge): temperature
 40–70 °C in steps of 5; fan 10–100 % in steps of 10; start time 1, 2, 3, 4, 5,
@@ -98,21 +105,21 @@ J='Content-Type: application/json'
 
 curl $H/api/status
 curl -X POST $H/api/start -H "$J" -d '{"temp_c":55,"minutes":360,"fan_pct":100}'
-curl -X POST $H/api/start          # no body or missing fields: the start profile
-curl -X POST $H/api/stop
+curl -X POST $H/api/start -H "$J"  # no body or missing fields: the start profile
+curl -X POST $H/api/stop -H "$J"
 curl -X POST $H/api/set -H "$J" -d '{"temp_c":60}'          # exactly one field
 curl -X POST $H/api/set -H "$J" -d '{"fan_pct":70}'
 curl -X POST $H/api/set -H "$J" -d '{"remaining_min":90}'
 
 curl $H/api/power                  # {"state":"on"|"off"}; on = drying; 503 if offline
-curl -X POST $H/api/power/on       # starts the profile (default 50 °C, 6 h, 100 %);
+curl -X POST $H/api/power/on -H "$J"   # starts the profile (default 50 °C, 6 h, 100 %);
                                    # does nothing if already drying
-curl -X POST $H/api/power/off      # stops
+curl -X POST $H/api/power/off -H "$J"  # stops
 
 curl $H/api/settings               # passwords are never returned
 curl -X POST $H/api/settings -H "$J" -d '{"temp_c":45,"minutes":240,"fan_pct":80}'
 curl -X POST $H/api/settings -H "$J" -d '{"mqtt_host":"192.168.1.10","mqtt_port":1883}'
-curl -X POST $H/api/wifi/reset
+curl -X POST $H/api/wifi/reset -H "$J"
 ```
 
 Settings keys: `hostname`, `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass`,
@@ -123,7 +130,7 @@ Settings keys: `hostname`, `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass`,
 ```json
 {
   "online": true,
-  "link": {"age_ms": 412, "frames_ok": 1234, "frames_bad": 0, "uptime_s": 1300, "rssi": -58},
+  "link": {"age_ms": 412, "frames_ok": 1234, "frames_bad": 0, "dryer_reboots": 0, "uptime_s": 1300, "rssi": -58},
   "dryer": {
     "state": "drying", "chamber_c": 49.8, "humidity_pct": 21.4, "ntc_adc": 1602.0,
     "target_c": 50, "fan_pct": 100, "remaining_min": 312, "total_min": 360,
@@ -150,6 +157,7 @@ status_url: http://smartsovol.local/api/power
 request_template:
   {% if command != "status" %}
     {% do http_request.set_method("POST") %}
+    {% do http_request.add_header("Content-Type", "application/json") %}
     {% do http_request.set_body("{}") %}
   {% endif %}
   {% do http_request.send() %}
@@ -173,13 +181,16 @@ and remaining time; start and stop buttons.
 | `<base>/availability` | out, retained | `online` / `offline` (offline when the dryer or bridge is gone) |
 | `<base>/state` | out, retained | the `dryer` object above |
 | `<base>/result` | out | `{"op":"start","result":"ok"}` |
-| `<base>/cmd/start` | in | empty or `PRESS` for the start profile, or `{"temp_c":55,"minutes":240,"fan_pct":100}` |
+| `<base>/cmd/start` | in | `PRESS` for the start profile (empty payloads are ignored), or `{"temp_c":55,"minutes":240,"fan_pct":100}` |
 | `<base>/cmd/stop` | in | anything |
 | `<base>/set/temp_c`, `/set/fan_pct`, `/set/remaining_min` | in | a number |
 
 The target/fan/remaining numbers only work while drying (`bad_state` otherwise).
-Don't publish commands retained; messages arriving in the first 2 s after the
-bridge subscribes are ignored for that reason.
+Don't publish commands retained. On each connect the bridge deletes retained
+messages on the five command topics before subscribing, and it ignores commands
+for the first 2 s of the session. If your broker restricts topics, allow the
+bridge to publish to them. A `result` of `unknown` is followed by the real result
+if a late ack arrives.
 
 ## Still to verify on hardware
 

@@ -16,7 +16,7 @@ enum class Outcome : uint8_t {
     BadState,
     BadOp,
     Fault,
-    Timeout,  // no ack within kAckTimeoutMs; frame withdrawn
+    Unknown,  // no ack (timeout or dryer reboot): it may or may not have run
     Offline,  // rejected: no recent status frame
     Busy      // rejected: another command is in flight
 };
@@ -33,7 +33,9 @@ struct CommandRecord {
 class DryerLink {
 public:
     static constexpr uint32_t kAckTimeoutMs = 10000;
-    static constexpr uint32_t kOfflineMs = 5000;
+    // Must outlast one failed transfer: the dryer's next status then comes
+    // SH01R_POLL_MS + SH01R_BACKOFF_MS after the last good one, plus bus time.
+    static constexpr uint32_t kOfflineMs = SH01R_POLL_MS + SH01R_BACKOFF_MS + 4000;
 
     // A frame written by the dryer. False (and ignored) if malformed.
     bool receive(const uint8_t *data, size_t len, uint32_t now);
@@ -51,6 +53,9 @@ public:
     uint32_t lastRxMs() const { return lastRxMs_; }
     uint32_t framesOk() const { return framesOk_; }
     uint32_t framesBad() const { return framesBad_; }
+    // Reboots seen as the ack state resetting; one before the dryer's first
+    // ack can't be told apart.
+    uint32_t dryerReboots() const { return dryerReboots_; }
 
 private:
     sh01r_status_t status_{};
@@ -61,6 +66,8 @@ private:
     uint32_t lastRxMs_ = 0;
     uint32_t framesOk_ = 0;
     uint32_t framesBad_ = 0;
+    uint32_t dryerReboots_ = 0;
+    int16_t lateSeq_ = -1;  // seq of an Unknown command a late ack may resolve
 
     void finish(Outcome o);
 };

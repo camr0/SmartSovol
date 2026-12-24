@@ -39,6 +39,13 @@ Results:
 - **A latched fault can only be cleared at the panel.** `START`, `STOP` and
   `SET_*` all answer `FAULT`. Heating is already off, and a remote `STOP` would
   otherwise clear the latch and let a following `START` restart unattended.
+- `START` and `STOP` save to Flash at once. `SET_TEMP`, `SET_FAN` and
+  `SET_REMAINING` change RAM only; the 60 s checkpoint persists them, so remote
+  edits add no Flash wear. A power cut before that checkpoint resumes the
+  previously saved values, which can mean the earlier temperature or a longer
+  remaining time. Both were valid settings, and resume runs the same safety checks.
+- The command read in the first completed exchange after boot is ignored (see
+  [PROTOCOL.md](PROTOCOL.md)).
 - A successful `START` or edit clicks the beeper like a key press. An edit keeps
   any menu the person at the panel has open. If they then start that draft, it
   replaces the remote values.
@@ -90,8 +97,9 @@ due during an exchange is late by at most that exchange.
 ## Safety and integration points
 
 - `controller.c`: `controller_remote()` runs commands through `safety()`,
-  `wake()`, `begin_drying()` and `off()`, so persistence and power-loss resume
-  match a panel start. `controller_status()` fills the controller fields.
+  `wake()`, `begin_drying()` and `off()` for `START`/`STOP`, so persistence and
+  power-loss resume match a panel start. Edits pass `safety()` and then update
+  the running cycle in place. `controller_status()` fills the controller fields.
   The per-loop NTC cutoff, 73 °C cutoff, sensor-fault inhibit and watchdog are
   unchanged. A remote restart or edit keeps the NTC hysteresis latch, and an
   edit keeps the timer's sub-second phase.
@@ -104,9 +112,9 @@ due during an exchange is late by at most that exchange.
 | | text | data | bss |
 |---|---|---|---|
 | upstream 1.5.1 | 13420 | 4 | 248 |
-| with remote link | 14820 | 4 | 260 |
+| with remote link | 14872 | 4 | 264 |
 
-+1400 bytes Flash (image ends near 0x39E8, limit 0x7000) and +12 bytes static
++1452 bytes Flash (image ends near 0x3A1C, limit 0x7000) and +16 bytes static
 RAM. An exchange adds about 100 bytes of stack buffers. No heap.
 
 ## Build and test
@@ -120,15 +128,17 @@ explicitly and will not link this tree.
 The protocol has no authentication; anything that can drive the ESP32 can start
 the heater within the limits above.
 
-A command whose ack is lost because the HC32 reboots can run a second time if
-the ESP32 still presents it (it gives up after 10 s). An ESP32 that reboots and
-reuses the last `seq` has that command ignored until it times out.
+A command can still run twice if the HC32 reboots before its first ack ever
+reached the ESP32, or if the ESP32 misses the first status frame after the
+reboot. An ESP32 that reboots and reuses the last `seq` has that command ignored
+until it times out. A client that repeats `START` writes Flash every time.
 
 To verify on the dryer:
 
 1. Exchange duration on a scope (34 data bytes, unmeasured; likely tens of ms),
    and that buttons, beeps and display still feel normal.
-2. The ESP32 stretches within the 500-poll budget: status and acks arrive reliably.
+2. Status and acks arrive reliably. The ESP32 disables clock stretching, so the
+   500-poll budget is only a guard.
 3. An **unpowered** ESP32 left on SDA/SCL does not pull the bus low. If it did,
    the chamber sensors would fail and heating would stop.
 4. No E6 with the ESP32 connected, absent, and reset mid-transfer.

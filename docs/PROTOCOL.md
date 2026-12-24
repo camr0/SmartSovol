@@ -18,9 +18,12 @@ Both are plain transfers: no register address byte. The ESP32 keeps the current 
 ## Commands and acks
 
 - The ESP32 presents a NOP frame when idle. To send a command it increments `seq` and presents the new frame.
-- The HC32 runs a frame when it is well-formed, `op != NOP` and `seq` differs from the last `seq` it processed. After boot it has processed none, so the first non-NOP frame runs.
+- The HC32 runs a frame when it is well-formed, `op != NOP` and `seq` differs from the last `seq` it processed.
+- The HC32 never runs the frame read in its first completed exchange after boot: the ESP32 loaded it before it could know about the reboot, so it may already have run. It has processed none at that point, so from the second exchange the first non-NOP frame runs.
 - The result goes back in the next status frame as `ack_seq` / `ack_result`. Once the ESP32 sees `ack_seq == seq`, it goes back to presenting NOP with the same `seq`.
-- If a command has no ack within 10 s, the ESP32 drops it, reports a timeout and goes back to NOP. This stops stale commands from replaying later.
+- If a command has no ack within 10 s, the ESP32 drops it, goes back to NOP and reports `unknown`: it may or may not have run. This stops stale commands from replaying later. A later status frame that acks that `seq`, before another command is sent, replaces `unknown` with the real result.
+- An HC32 reboot shows as `ack_result` returning to `NONE`. The ESP32 counts it and withdraws any pending command as `unknown`. A reboot before the HC32's first ack can't be detected this way; the pending command is then offered again and runs from the second exchange.
+- The ESP32 calls the link offline after 10 s without a valid status frame, so one failed transfer (next status about 6 s later) doesn't.
 - The HC32 ignores malformed frames (bad magic or CRC, or an all-0xFF empty FIFO).
 
 ## Safety rules (HC32 side, non-negotiable)

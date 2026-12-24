@@ -23,7 +23,7 @@ static unsigned checks, row;
     } while (0)
 
 static uint8_t journal[4096];
-static uint32_t now;
+static uint32_t now, flash_writes;
 static bool heater, light, healthy;
 static uint8_t fan_percent;
 static uint16_t adc_value;
@@ -38,6 +38,7 @@ uint32_t flash_hal_read(uint32_t address) {
     return value;
 }
 bool flash_hal_write(uint32_t address, uint32_t value) {
+    ++flash_writes;
     memcpy(journal + address - 0x7000u, &value, 4u);
     return true;
 }
@@ -105,12 +106,16 @@ static sh01r_result_t send(uint8_t seq, uint8_t op, uint8_t temp, uint16_t minut
     CHECK(seen.ack_seq == seq);
     return (sh01r_result_t)seen.ack_result;
 }
-static void reboot(void) {
+static void boot(void) {
     now += 100u;
     controller_init(now);
     remote_init(now);
-    memset(command_frame, 0xFF, sizeof command_frame);
     tick(1u);
+}
+static void reboot(void) {
+    boot();
+    memset(command_frame, 0xFF, sizeof command_frame);
+    exchange(); /* the first one after boot never runs a command */
 }
 typedef enum { OFF, STANDBY, DRYING, FAULTED, HOT, HOT_PLATE, NO_SENSOR } setup_t;
 static void prepare(setup_t setup) {
@@ -187,8 +192,12 @@ int main(void) {
     };
     for (row = 0u; row < sizeof rows / sizeof rows[0]; ++row) {
         prepare(rows[row].setup);
+        uint32_t writes = flash_writes;
         CHECK(send(1u, rows[row].op, rows[row].temp, rows[row].minutes, rows[row].fan) ==
               rows[row].result);
+        /* Edits leave persistence to the periodic checkpoint. */
+        if (rows[row].op >= SH01R_OP_SET_TEMP)
+            CHECK(flash_writes == writes);
         CHECK(seen.state == rows[row].state);
         CHECK(seen.target_c == rows[row].target && seen.fan_pct == rows[row].fan_after);
         CHECK(seen.remaining_min == rows[row].remaining && seen.total_min == rows[row].total);
@@ -211,7 +220,34 @@ int main(void) {
     exchange();
     CHECK(seen.ack_seq == 7u && seen.state == SH01R_STATE_DRYING);
 
+    /* A frame still offered from before a reboot is not run by the first
+     * exchange, which is what tells the ESP32 to withdraw it. */
+    prepare(STANDBY);
+    const sh01r_cmd_t stale = {3u, SH01R_OP_START, 50u, 60u, 50u};
+    sh01r_cmd_pack(&stale, command_frame);
+    boot();
+    exchange();
+    CHECK(seen.ack_result == SH01R_RES_NONE && controller_get()->mode != MODE_DRY && !heater);
+    exchange();
+    CHECK(controller_get()->mode == MODE_DRY);
+
+    /* An edit reaches Flash with the next checkpoint, not before. */
+    static const struct {
+        uint32_t wait;
+        uint8_t target;
+    } cuts[] = {{1000u, 50u}, {SH01_CHECKPOINT_MS, 65u}};
+    for (row = 0u; row < sizeof cuts / sizeof cuts[0]; ++row) {
+        prepare(DRYING);
+        CHECK(send(1u, SH01R_OP_SET_TEMP, 65u, 0u, 0u) == SH01R_RES_OK);
+        tick(cuts[row].wait);
+        reboot();
+        exchange();
+        CHECK(seen.state == SH01R_STATE_DRYING && seen.target_c == cuts[row].target);
+    }
+
     /* A remote cycle persists and resumes exactly like a panel cycle. */
+    prepare(STANDBY);
+    CHECK(send(7u, SH01R_OP_START, 50u, 60u, 50u) == SH01R_RES_OK);
     reboot();
     exchange();
     CHECK(seen.state == SH01R_STATE_DRYING && (seen.flags & SH01R_FLAG_RESUMED));

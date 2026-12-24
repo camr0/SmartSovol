@@ -143,23 +143,52 @@ static void test_unacked_command_times_out_and_is_withdrawn() {
     link.tick(t0 + 9999);
     TEST_ASSERT_TRUE(link.last().outcome == Outcome::Pending);
     link.tick(t0 + 10000);
-    TEST_ASSERT_TRUE(link.last().outcome == Outcome::Timeout);
+    TEST_ASSERT_TRUE(link.last().outcome == Outcome::Unknown);
     TEST_ASSERT_EQUAL_UINT8(SH01R_OP_NOP, presented(link).op);
-    // A late ack must not rewrite the reported result.
-    feed(link, dryer(1, SH01R_RES_OK), t0 + 10500);
-    TEST_ASSERT_TRUE(link.last().outcome == Outcome::Timeout);
+}
+
+// The command under test gets seq 1; the dryer has acked seq 9 before it, or
+// nothing at all.
+static void test_late_ack_and_dryer_reboot() {
+    const struct {
+        const char *name;
+        uint8_t beforeResult;
+        uint32_t frameAt;  // past kAckTimeoutMs = after the command expired
+        uint8_t ackSeq, ackResult;
+        Outcome expect;
+        uint32_t reboots;
+    } cases[] = {
+        {"late ack", SH01R_RES_OK, 10500, 1, SH01R_RES_OK, Outcome::Ok, 0},
+        {"late refusal", SH01R_RES_OK, 10500, 1, SH01R_RES_FAULT, Outcome::Fault, 0},
+        {"late, other seq", SH01R_RES_OK, 10500, 9, SH01R_RES_OK, Outcome::Unknown, 0},
+        {"reboot while pending", SH01R_RES_OK, 1000, 0, SH01R_RES_NONE, Outcome::Unknown, 1},
+        {"never acked anything", SH01R_RES_NONE, 1000, 0, SH01R_RES_NONE, Outcome::Pending, 0},
+    };
+    for (const auto &c : cases) {
+        DryerLink link;
+        feed(link, dryer(9, c.beforeResult), 0);
+        link.submit(SH01R_OP_STOP, 0, 0, 0, 1);
+        feed(link, dryer(c.ackSeq, c.ackResult), c.frameAt);
+        feed(link, dryer(c.ackSeq, c.ackResult), c.frameAt + 1000);
+        TEST_ASSERT_TRUE_MESSAGE(link.last().outcome == c.expect, c.name);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(c.reboots, link.dryerReboots(), c.name);
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(
+            c.expect == Outcome::Pending ? SH01R_OP_STOP : SH01R_OP_NOP, presented(link).op, c.name);
+    }
 }
 
 static void test_offline_detection() {
     DryerLink link;
     TEST_ASSERT_TRUE(link.submit(SH01R_OP_STOP, 0, 0, 0, 0) == Outcome::Offline);
     feed(link, dryer(), 1000);
-    TEST_ASSERT_TRUE(link.online(5999));
-    TEST_ASSERT_FALSE(link.online(6000));
-    TEST_ASSERT_TRUE(link.submit(SH01R_OP_STOP, 0, 0, 0, 6000) == Outcome::Offline);
+    // One failed transfer (poll + backoff, plus bus time) must not flap the link.
+    TEST_ASSERT_TRUE(link.online(1000 + SH01R_POLL_MS + SH01R_BACKOFF_MS + 100));
+    TEST_ASSERT_TRUE(link.online(10999));
+    TEST_ASSERT_FALSE(link.online(11000));
+    TEST_ASSERT_TRUE(link.submit(SH01R_OP_STOP, 0, 0, 0, 11000) == Outcome::Offline);
     TEST_ASSERT_EQUAL_UINT8(SH01R_OP_NOP, presented(link).op);
     // Stays offline after millis() has gone all the way round.
-    link.tick(6000);
+    link.tick(11000);
     TEST_ASSERT_FALSE(link.online(1001));
 }
 
@@ -171,6 +200,7 @@ int main() {
     RUN_TEST(test_ack_handling);
     RUN_TEST(test_next_seq_skips_the_one_the_dryer_last_processed);
     RUN_TEST(test_unacked_command_times_out_and_is_withdrawn);
+    RUN_TEST(test_late_ack_and_dryer_reboot);
     RUN_TEST(test_offline_detection);
     return UNITY_END();
 }

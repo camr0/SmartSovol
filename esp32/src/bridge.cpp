@@ -143,7 +143,8 @@ Snapshot snapshot() {
             link_.last(),
             now - link_.lastRxMs(),
             link_.framesOk(),
-            link_.framesBad()};
+            link_.framesBad(),
+            link_.dryerReboots()};
 }
 
 }  // namespace bridge

@@ -12,6 +12,7 @@
 #define SH01R_I2C_ADDR       0x2Cu /* 7-bit. Bus also has AHT20 0x38, SHT4x 0x44..0x46 */
 #define SH01R_PROTO_VERSION  1u
 #define SH01R_POLL_MS        1000u
+#define SH01R_BACKOFF_MS     5000u /* HC32 retry delay after a failed transfer */
 
 /* ---- Status frame: HC32 writes it to the ESP32 (master write) ---- */
 #define SH01R_STATUS_MAGIC   0xD5u

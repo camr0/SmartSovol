@@ -12,14 +12,21 @@ namespace {
 
 constexpr uint32_t kRetryMs = 30000;
 constexpr uint32_t kRepublishMs = 30000;
-// PubSubClient hides the retain flag. Retained messages arrive right after
-// subscribing, and a retained "start" must not switch the heater on.
-constexpr uint32_t kIgnoreAfterSubscribeMs = 2000;
+// A retained "start" must not switch the heater on, and PubSubClient hides the
+// retain flag. connect() deletes retained commands before subscribing; messages
+// in the first moments of a session are dropped too, in case the broker
+// refused that.
+constexpr uint32_t kIgnoreAfterConnectMs = 2000;
+const char *const kCommandTopics[] = {"cmd/start", "cmd/stop", "set/temp_c", "set/fan_pct",
+                                      "set/remaining_min"};
 
 WiFiClient net;
 PubSubClient client(net);
 String base, deviceId;
-uint32_t lastAttempt = 0, subscribedAt = 0, lastState = 0, seenId = 0;
+char brokerHost[254];  // PubSubClient keeps the pointer; settings can change
+uint32_t lastAttempt = 0, listeningSince = 0, lastState = 0, seenId = 0;
+bool listening = false;  // the session's first loop() has run
+Outcome seenOutcome = Outcome::None;
 bool available = false;
 String sentState;
 
@@ -40,7 +47,7 @@ void publishResult(uint8_t op, Outcome o) {
 }
 
 void onMessage(char *t, uint8_t *payload, unsigned len) {
-    if (millis() - subscribedAt < kIgnoreAfterSubscribeMs)
+    if (millis() - listeningSince < kIgnoreAfterConnectMs)
         return;
     const String suffix = String(t).substring(base.length() + 1);
     JsonDocument body;
@@ -49,7 +56,8 @@ void onMessage(char *t, uint8_t *payload, unsigned len) {
     Command c{};
     Outcome o = Outcome::BadOp;
     if (suffix == "cmd/start") {
-        const bool press = len == 0 || (len == 5 && !memcmp(payload, "PRESS", 5));
+        // Empty payloads are ignored: clearing a retained topic must never start the heater.
+        const bool press = len == 5 && !memcmp(payload, "PRESS", 5);
         if (press)
             body.clear();
         if (press || (parsedJson && body.is<JsonObject>()))
@@ -136,9 +144,12 @@ void connect() {
         log_w("MQTT connect failed, state %d", client.state());
         return;
     }
+    // Before subscribing, so our own empty messages don't come back as commands.
+    for (const char *suffix : kCommandTopics)
+        client.publish(topic(suffix).c_str(), "", true);
     client.subscribe(topic("cmd/+").c_str());
     client.subscribe(topic("set/+").c_str());
-    subscribedAt = millis();
+    listening = false;
     announce();
     client.publish(will.c_str(), "offline", true);
     available = false;
@@ -155,7 +166,8 @@ void begin() {
     snprintf(id, sizeof id, "smartsovol_%06x",
              static_cast<unsigned>((ESP.getEfuseMac() >> 24) & 0xFFFFFF));
     deviceId = id;
-    client.setServer(settings.mqttHost.c_str(), settings.mqttPort);
+    strlcpy(brokerHost, settings.mqttHost.c_str(), sizeof brokerHost);
+    client.setServer(brokerHost, settings.mqttPort);
     client.setBufferSize(1024);
     client.setSocketTimeout(5);
     client.setCallback(onMessage);
@@ -172,6 +184,10 @@ void loop() {
         }
         return;
     }
+    if (!listening) {
+        listening = true;
+        listeningSince = millis();
+    }
     client.loop();
 
     const bridge::Snapshot s = bridge::snapshot();
@@ -180,8 +196,11 @@ void loop() {
         client.publish(topic("availability").c_str(), available ? "online" : "offline", true);
         sentState = "";
     }
-    if (s.last.id != seenId && s.last.outcome != Outcome::Pending) {
+    // Again if a late ack replaces "unknown" with the real result.
+    if ((s.last.id != seenId || s.last.outcome != seenOutcome) &&
+        s.last.outcome != Outcome::Pending) {
         seenId = s.last.id;
+        seenOutcome = s.last.outcome;
         publishResult(s.last.op, s.last.outcome);
     }
     if (!s.online || millis() - lastState < 1000)

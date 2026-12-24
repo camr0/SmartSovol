@@ -1,6 +1,12 @@
 #include "hal.h"
 #include "sensor.h"
 static bus_error_t error;
+static bool stretch_limited;
+static unsigned stretch_left;
+void bus_stretch_budget(unsigned polls) {
+    stretch_limited = polls != 0u;
+    stretch_left = polls;
+}
 static void pause_bus(void) { hal_delay_us(10u); }
 static void data(bool high) {
     hal_sda_output(high);
@@ -17,6 +23,10 @@ static bool high(void) {
     for (i = 0u; i < 100u; ++i) {
         if (hal_scl_read())
             return true;
+        if (stretch_limited && !stretch_left--) {
+            stretch_left = 0u;
+            break;
+        }
         pause_bus();
     }
     error = BUS_SCL_LOW;

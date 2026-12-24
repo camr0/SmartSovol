@@ -3,10 +3,11 @@
 #include "ddl.h"
 #include "hal.h"
 #include "lcd.h"
+#include "remote.h"
 #include "sensor.h"
 #include "sysctrl.h"
 #include "wdt.h"
-const char firmware_version[] __attribute__((used, section(".firmware_info"))) = FW_VERSION;
+const char firmware_version[] __attribute__((used, section(".firmware_info"))) = FW_VERSION " SmartSovol 1.0";
 
 static void failed(void) {
     hal_heater(false);
@@ -36,11 +37,13 @@ int32_t main(void) {
         failed();
     lcd_init();
     controller_init(hal_millis());
+    remote_init(hal_millis());
     for (;;) {
         if (!hal_clock_ok())
             failed();
         Wdt_Feed();
         sensor_task(hal_millis());
+        remote_task(hal_millis());
         controller_task(hal_millis());
     }
 }

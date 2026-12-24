@@ -17,6 +17,7 @@ static uint32_t last_edit;
 static uint8_t edit_target, edit_hours, edit_fan;
 static bool dirty, plate_ok, plate_latched, adc_checked;
 static bool resume_pending;
+static bool finished, resumed; /* Reported over the remote link only. */
 static bool error_view, target_view;
 static uint8_t displayed_error;
 static uint16_t error_mask;
@@ -56,6 +57,7 @@ static void update_leds(uint32_t now) {
 static void off(bool reset_cycle) {
     outputs(false, false);
     resume_pending = false;
+    finished = resumed = false;
     hal_sound_stop();
     state.mode = MODE_OFF;
     state.menu = MENU_NONE;
@@ -82,6 +84,7 @@ static void wake(uint32_t now) {
                              state.fan_percent, false};
     if (!storage_save(&cycle))
         state.error = 5u;
+    finished = false;
     state.mode = state.error == 5u ? MODE_FAULT : MODE_VIEW;
     state.menu = MENU_NONE;
     state.time_screen = false;
@@ -92,6 +95,7 @@ static void wake(uint32_t now) {
 static void fault(uint8_t error, uint32_t now) {
     outputs(false, false);
     resume_pending = false;
+    resumed = false;
     if (!storage_disarm())
         error = 5u;
     state.error = error;
@@ -160,6 +164,7 @@ static void begin_drying(uint8_t target, uint8_t hours, uint32_t seconds, uint8_
         /* Commit the complete new cycle first. A power cut while merely
          * browsing/editing must still restore the previous working cycle. */
         resume_pending = false;
+        finished = resumed = false;
         state.target_c = target;
         state.hours = hours;
         state.fan_percent = fan;
@@ -349,6 +354,7 @@ void controller_init(uint32_t now) {
     state.remaining_s = (uint32_t)state.hours * 3600u;
     storage_init();
     resume_pending = false;
+    finished = resumed = false;
     if (storage_load(&restored)) {
         state.target_c = restored.target_c;
         state.hours = restored.hours;
@@ -426,6 +432,7 @@ void controller_task(uint32_t now) {
                 fault(error, now);
             else {
                 state.mode = MODE_DRY;
+                resumed = true;
                 last_second = last_checkpoint = now;
                 state.time_screen = false;
                 last_screen = now;
@@ -455,6 +462,7 @@ void controller_task(uint32_t now) {
         state.remaining_s = seconds >= state.remaining_s ? 0u : state.remaining_s - seconds;
         if (!state.remaining_s) {
             off(false);
+            finished = true;
             return;
         }
         if (elapsed(now, last_checkpoint, SH01_CHECKPOINT_MS)) {
@@ -479,3 +487,126 @@ void controller_task(uint32_t now) {
     render(now);
 }
 const controller_state_t *controller_get(void) { return &state; }
+
+/* ---- Remote link. Same limits and code paths as the front panel. ---- */
+static bool remote_temp(uint8_t c) {
+    return c >= SH01_TEMP_MIN_C && c <= SH01_TEMP_MAX_C &&
+           (c - SH01_TEMP_MIN_C) % SH01_TEMP_STEP_C == 0u;
+}
+static bool remote_fan(uint8_t percent) {
+    return percent >= 10u && percent <= 100u && percent % 10u == 0u;
+}
+/* START takes only a duration the panel offers; 0 = unsupported. */
+static uint8_t remote_preset(uint16_t minutes) {
+    for (unsigned i = 0u; i < sizeof time_presets_h / sizeof time_presets_h[0]; ++i)
+        if ((uint32_t)time_presets_h[i] * 60u == minutes)
+            return time_presets_h[i];
+    return 0u;
+}
+static sh01r_result_t remote_stop(void) {
+    /* Heating is already off in a fault. Powering off here would clear the
+     * latch without anybody at the device having seen it. */
+    if (state.mode == MODE_FAULT)
+        return SH01R_RES_FAULT;
+    if (state.mode == MODE_OFF)
+        return SH01R_RES_OK;
+    off(true);
+    return state.error ? SH01R_RES_FAULT : SH01R_RES_OK;
+}
+sh01r_result_t controller_remote(const sh01r_cmd_t *cmd, uint32_t now) {
+    uint8_t target = state.target_c, hours = state.hours, fan = state.fan_percent;
+    uint32_t seconds = state.remaining_s;
+    bool start = cmd->op == SH01R_OP_START, valid = true;
+    switch (cmd->op) {
+    case SH01R_OP_START:
+        target = cmd->temp_c;
+        fan = cmd->fan_pct;
+        hours = remote_preset(cmd->minutes);
+        seconds = (uint32_t)hours * 3600u;
+        valid = remote_temp(target) && remote_fan(fan) && hours;
+        break;
+    case SH01R_OP_STOP:
+        return remote_stop();
+    case SH01R_OP_SET_TEMP:
+        target = cmd->temp_c;
+        valid = remote_temp(target);
+        break;
+    case SH01R_OP_SET_FAN:
+        fan = cmd->fan_pct;
+        valid = remote_fan(fan);
+        break;
+    case SH01R_OP_SET_REMAINING:
+        /* Any whole minute: the panel already runs and saves partial hours. */
+        seconds = (uint32_t)cmd->minutes * 60u;
+        valid = cmd->minutes >= 1u && cmd->minutes <= SH01_TIME_MAX_H * 60u;
+        if (valid && seconds > (uint32_t)hours * 3600u)
+            for (unsigned i = 0u; i < sizeof time_presets_h / sizeof time_presets_h[0]; ++i) {
+                hours = time_presets_h[i];
+                if (seconds <= (uint32_t)hours * 3600u)
+                    break;
+            }
+        break;
+    default:
+        return SH01R_RES_BAD_OP;
+    }
+    if (!valid)
+        return SH01R_RES_BAD_RANGE;
+    /* A latched fault can only be cleared by someone at the panel. */
+    if (state.mode == MODE_FAULT || state.error)
+        return SH01R_RES_FAULT;
+    if (!start && state.mode != MODE_DRY)
+        return SH01R_RES_BAD_STATE;
+    /* Refuse before waking the screen or writing Flash. */
+    if (safety(now))
+        return SH01R_RES_FAULT;
+    /* Repeating the current setting must not wear the journal. */
+    if ((cmd->op == SH01R_OP_SET_TEMP && target == state.target_c) ||
+        (cmd->op == SH01R_OP_SET_FAN && fan == state.fan_percent))
+        return SH01R_RES_OK;
+    bool was_drying = state.mode == MODE_DRY;
+    bool latched = was_drying && plate_latched;
+    uint32_t tick = last_second;
+    controller_menu_t menu = state.menu;
+    if (state.mode == MODE_OFF) {
+        wake(now);
+        if (state.mode == MODE_FAULT)
+            return SH01R_RES_FAULT;
+    }
+    begin_drying(target, hours, seconds, fan, now);
+    if (state.mode != MODE_DRY)
+        return SH01R_RES_FAULT;
+    /* A remote restart must not release the NTC plate hysteresis early. */
+    plate_latched = latched;
+    if (!start) {
+        /* An edit leaves the timer phase and the panel user's menu alone. */
+        last_second = tick;
+        state.menu = menu;
+    } else
+        error_view = target_view = false;
+    hal_click();
+    return SH01R_RES_OK;
+}
+void controller_status(uint32_t now, sh01r_status_t *out) {
+    uint16_t mask = current_errors(now);
+    out->error_code = state.error;
+    for (unsigned code = 1u; !out->error_code && code <= 6u; ++code)
+        if (mask & (1u << code))
+            out->error_code = (uint8_t)code;
+    if (state.mode == MODE_FAULT || (state.mode == MODE_OFF && state.error))
+        out->state = SH01R_STATE_FAULT;
+    else if (state.mode == MODE_DRY)
+        out->state = SH01R_STATE_DRYING;
+    else if (state.mode == MODE_VIEW)
+        out->state = SH01R_STATE_STANDBY;
+    else
+        out->state = finished ? SH01R_STATE_FINISHED : SH01R_STATE_OFF;
+    out->flags = (uint8_t)((state.heater ? SH01R_FLAG_HEATER_ON : 0u) |
+                           (state.fan ? SH01R_FLAG_FAN_ON : 0u) |
+                           (resumed && state.mode == MODE_DRY ? SH01R_FLAG_RESUMED : 0u));
+    out->ntc_adc_x10 = adc_checked && plate_ok ? plate_adc : SH01R_U16_UNKNOWN;
+    out->target_c = state.target_c;
+    out->fan_pct = state.fan_percent;
+    out->remaining_min = (uint16_t)((state.remaining_s + 59u) / 60u);
+    out->total_min = (uint16_t)(state.hours * 60u);
+    out->profile = 0xFFu; /* The controller does not remember which preset started a run. */
+}

@@ -1,6 +1,11 @@
 #ifndef SH01_CONFIG_H
 #define SH01_CONFIG_H
 #define FW_VERSION "1.5.1"
+/* SmartSovol additions, reported over the remote link. */
+#define SMARTSOVOL_FW_MAJOR 1u
+#define SMARTSOVOL_FW_MINOR 0u
+#define SH01_REMOTE_BACKOFF_MS 5000ul
+#define SH01_REMOTE_STRETCH_POLLS 500u
 #define SH01_FAN_START_MS 500u
 #define SH01_TEMP_MIN_C 40u
 #define SH01_TEMP_MAX_C 70u

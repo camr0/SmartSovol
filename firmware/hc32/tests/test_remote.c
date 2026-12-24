@@ -1,0 +1,247 @@
+/* Command validation and dispatch: real remote.c + controller.c + storage.c,
+ * driven only through packed frames on a fake I2C slave. */
+#include "config.h"
+#include "controller.h"
+#include "flash_hal.h"
+#include "hal.h"
+#include "lcd.h"
+#include "remote.h"
+#include "sensor.h"
+#include "storage.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static unsigned checks, row;
+#define CHECK(x)                                                                                   \
+    do {                                                                                           \
+        ++checks;                                                                                  \
+        if (!(x)) {                                                                                \
+            fprintf(stderr, "FAIL remote:%u row %u %s\n", __LINE__, row, #x);                      \
+            exit(1);                                                                               \
+        }                                                                                          \
+    } while (0)
+
+static uint8_t journal[4096];
+static uint32_t now;
+static bool heater, light, healthy;
+static uint8_t fan_percent;
+static uint16_t adc_value;
+static sensor_sample_t sample;
+static uint8_t command_frame[SH01R_CMD_LEN];
+static sh01r_status_t seen;
+
+uint32_t hal_millis(void) { return now; }
+uint32_t flash_hal_read(uint32_t address) {
+    uint32_t value;
+    memcpy(&value, journal + address - 0x7000u, 4u);
+    return value;
+}
+bool flash_hal_write(uint32_t address, uint32_t value) {
+    memcpy(journal + address - 0x7000u, &value, 4u);
+    return true;
+}
+bool flash_hal_erase(uint32_t address) {
+    memset(journal + address - 0x7000u, 255, 512u);
+    return true;
+}
+void hal_heater(bool on) { heater = on; }
+void hal_fan_percent(uint8_t percent) { fan_percent = percent; }
+void hal_click(void) {}
+void hal_error_signal(void) {}
+void hal_sound_stop(void) {}
+void hal_led(unsigned key, bool on) { (void)key, (void)on; }
+bool hal_key(unsigned key) { (void)key; return false; }
+bool hal_adc(uint16_t *out) {
+    *out = adc_value;
+    return true;
+}
+bool sensor_ok(uint32_t t) { (void)t; return healthy; }
+const sensor_sample_t *sensor_get(void) { return &sample; }
+sensor_source_t sensor_source(void) { return SENSOR_SHT4X; }
+bool sensor_overheated(uint32_t t) {
+    (void)t;
+    return sample.temperature_x10 >= SH01_CHAMBER_FAULT_X10;
+}
+bool sensor_primary_fault(uint32_t t) { (void)t; return false; }
+bool sensor_bus_idle(void) { return true; }
+void lcd_enable(bool on) { light = on; }
+void lcd_temperature_humidity(int16_t t, uint16_t h, bool w) { (void)t, (void)h, (void)w; }
+void lcd_missing(void) {}
+void lcd_set_temperature(uint8_t t) { (void)t; }
+void lcd_time(uint32_t s, bool set, bool w) { (void)s, (void)set, (void)w; }
+void lcd_error(uint8_t e) { (void)e; }
+void lcd_fan_percent(uint8_t p) { (void)p; }
+void lcd_profile(const char *name) { (void)name; }
+void bus_stretch_budget(unsigned polls) { (void)polls; }
+void bus_recover(void) {}
+bus_error_t bus_last_error(void) { return BUS_OK; }
+bool bus_write(uint8_t address, const uint8_t *data, size_t length) {
+    CHECK(address == SH01R_I2C_ADDR && length == SH01R_STATUS_LEN);
+    CHECK(sh01r_status_unpack(data, &seen));
+    return true;
+}
+bool bus_read(uint8_t address, uint8_t *data, size_t length) {
+    CHECK(address == SH01R_I2C_ADDR && length == SH01R_CMD_LEN);
+    memcpy(data, command_frame, length);
+    return true;
+}
+
+static void tick(uint32_t ms) {
+    now += ms;
+    controller_task(now);
+    CHECK(!heater || (healthy && sample.temperature_x10 < SH01_CHAMBER_FAULT_X10));
+}
+static void exchange(void) {
+    now += SH01R_POLL_MS;
+    remote_task(now);
+    controller_task(now);
+}
+static sh01r_result_t send(uint8_t seq, uint8_t op, uint8_t temp, uint16_t minutes, uint8_t fan) {
+    const sh01r_cmd_t cmd = {seq, op, temp, minutes, fan};
+    sh01r_cmd_pack(&cmd, command_frame);
+    exchange(); /* executes */
+    exchange(); /* reports; the same seq must not run again */
+    CHECK(seen.ack_seq == seq);
+    return (sh01r_result_t)seen.ack_result;
+}
+static void reboot(void) {
+    now += 100u;
+    controller_init(now);
+    remote_init(now);
+    memset(command_frame, 0xFF, sizeof command_frame);
+    tick(1u);
+}
+typedef enum { OFF, STANDBY, DRYING, FAULTED, HOT, HOT_PLATE, NO_SENSOR } setup_t;
+static void prepare(setup_t setup) {
+    memset(journal, 255, sizeof journal);
+    healthy = true;
+    adc_value = 20480u;
+    sample = (sensor_sample_t){.temperature_x10 = 270, .humidity_x10 = 450u};
+    reboot();
+    if (setup == OFF)
+        CHECK(send(200u, SH01R_OP_STOP, 0u, 0u, 0u) == SH01R_RES_OK);
+    if (setup == DRYING || setup == FAULTED)
+        CHECK(send(201u, SH01R_OP_START, 50u, 360u, 60u) == SH01R_RES_OK);
+    if (setup == FAULTED) {
+        sample.temperature_x10 = 730;
+        tick(250u);
+        CHECK(controller_get()->mode == MODE_FAULT);
+        sample.temperature_x10 = 270; /* Condition gone, latch remains. */
+    }
+    if (setup == HOT)
+        sample.temperature_x10 = 730;
+    if (setup == HOT_PLATE)
+        adc_value = 50u; /* NTC out of range */
+    if (setup == NO_SENSOR)
+        healthy = false;
+    tick(300u);
+}
+
+int main(void) {
+    static const struct {
+        setup_t setup;
+        uint8_t op, temp;
+        uint16_t minutes;
+        uint8_t fan;
+        sh01r_result_t result;
+        sh01r_state_t state;
+        uint8_t target, fan_after;
+        uint16_t remaining, total;
+    } rows[] = {
+#define IDLE(s) s, 40u, 100u, 360u, 360u /* panel defaults */
+#define RUN 50u, 60u, 360u, 360u         /* untouched running cycle */
+        {STANDBY, SH01R_OP_START, 70u, 60u, 10u, SH01R_RES_OK, SH01R_STATE_DRYING, 70u, 10u, 60u, 60u},
+        {OFF, SH01R_OP_START, 40u, 5760u, 100u, SH01R_RES_OK, SH01R_STATE_DRYING, 40u, 100u, 5760u, 5760u},
+        {DRYING, SH01R_OP_START, 45u, 120u, 30u, SH01R_RES_OK, SH01R_STATE_DRYING, 45u, 30u, 120u, 120u},
+        {STANDBY, SH01R_OP_START, 39u, 60u, 50u, SH01R_RES_BAD_RANGE, IDLE(SH01R_STATE_STANDBY)},
+        {STANDBY, SH01R_OP_START, 75u, 60u, 50u, SH01R_RES_BAD_RANGE, IDLE(SH01R_STATE_STANDBY)},
+        {STANDBY, SH01R_OP_START, 52u, 60u, 50u, SH01R_RES_BAD_RANGE, IDLE(SH01R_STATE_STANDBY)},
+        {STANDBY, SH01R_OP_START, 50u, 90u, 50u, SH01R_RES_BAD_RANGE, IDLE(SH01R_STATE_STANDBY)},
+        {STANDBY, SH01R_OP_START, 50u, 420u, 50u, SH01R_RES_BAD_RANGE, IDLE(SH01R_STATE_STANDBY)},
+        {STANDBY, SH01R_OP_START, 50u, 0u, 50u, SH01R_RES_BAD_RANGE, IDLE(SH01R_STATE_STANDBY)},
+        {STANDBY, SH01R_OP_START, 50u, 60u, 0u, SH01R_RES_BAD_RANGE, IDLE(SH01R_STATE_STANDBY)},
+        {STANDBY, SH01R_OP_START, 50u, 60u, 55u, SH01R_RES_BAD_RANGE, IDLE(SH01R_STATE_STANDBY)},
+        {OFF, SH01R_OP_START, 50u, 60u, 110u, SH01R_RES_BAD_RANGE, IDLE(SH01R_STATE_OFF)},
+        {HOT, SH01R_OP_START, 50u, 60u, 50u, SH01R_RES_FAULT, IDLE(SH01R_STATE_STANDBY)},
+        {HOT_PLATE, SH01R_OP_START, 50u, 60u, 50u, SH01R_RES_FAULT, IDLE(SH01R_STATE_STANDBY)},
+        {NO_SENSOR, SH01R_OP_START, 50u, 60u, 50u, SH01R_RES_FAULT, IDLE(SH01R_STATE_STANDBY)},
+        {FAULTED, SH01R_OP_START, 50u, 60u, 50u, SH01R_RES_FAULT, SH01R_STATE_FAULT, RUN},
+        {FAULTED, SH01R_OP_STOP, 0u, 0u, 0u, SH01R_RES_FAULT, SH01R_STATE_FAULT, RUN},
+        {FAULTED, SH01R_OP_SET_TEMP, 50u, 0u, 0u, SH01R_RES_FAULT, SH01R_STATE_FAULT, RUN},
+        {DRYING, SH01R_OP_STOP, 0u, 0u, 0u, SH01R_RES_OK, SH01R_STATE_OFF, 40u, 60u, 360u, 360u},
+        {OFF, SH01R_OP_STOP, 0u, 0u, 0u, SH01R_RES_OK, IDLE(SH01R_STATE_OFF)},
+        {STANDBY, SH01R_OP_SET_TEMP, 50u, 0u, 0u, SH01R_RES_BAD_STATE, IDLE(SH01R_STATE_STANDBY)},
+        {OFF, SH01R_OP_SET_FAN, 0u, 0u, 50u, SH01R_RES_BAD_STATE, IDLE(SH01R_STATE_OFF)},
+        {STANDBY, SH01R_OP_SET_REMAINING, 0u, 30u, 0u, SH01R_RES_BAD_STATE, IDLE(SH01R_STATE_STANDBY)},
+        {DRYING, SH01R_OP_SET_TEMP, 65u, 0u, 0u, SH01R_RES_OK, SH01R_STATE_DRYING, 65u, 60u, 360u, 360u},
+        {DRYING, SH01R_OP_SET_TEMP, 66u, 0u, 0u, SH01R_RES_BAD_RANGE, SH01R_STATE_DRYING, RUN},
+        {DRYING, SH01R_OP_SET_FAN, 0u, 0u, 90u, SH01R_RES_OK, SH01R_STATE_DRYING, 50u, 90u, 360u, 360u},
+        {DRYING, SH01R_OP_SET_FAN, 0u, 0u, 5u, SH01R_RES_BAD_RANGE, SH01R_STATE_DRYING, RUN},
+        {DRYING, SH01R_OP_SET_REMAINING, 0u, 37u, 0u, SH01R_RES_OK, SH01R_STATE_DRYING, 50u, 60u, 37u, 360u},
+        {DRYING, SH01R_OP_SET_REMAINING, 0u, 421u, 0u, SH01R_RES_OK, SH01R_STATE_DRYING, 50u, 60u, 421u, 480u},
+        {DRYING, SH01R_OP_SET_REMAINING, 0u, 5760u, 0u, SH01R_RES_OK, SH01R_STATE_DRYING, 50u, 60u, 5760u, 5760u},
+        {DRYING, SH01R_OP_SET_REMAINING, 0u, 0u, 0u, SH01R_RES_BAD_RANGE, SH01R_STATE_DRYING, RUN},
+        {DRYING, SH01R_OP_SET_REMAINING, 0u, 5761u, 0u, SH01R_RES_BAD_RANGE, SH01R_STATE_DRYING, RUN},
+        {DRYING, 6u, 50u, 60u, 50u, SH01R_RES_BAD_OP, SH01R_STATE_DRYING, RUN},
+    };
+    for (row = 0u; row < sizeof rows / sizeof rows[0]; ++row) {
+        prepare(rows[row].setup);
+        CHECK(send(1u, rows[row].op, rows[row].temp, rows[row].minutes, rows[row].fan) ==
+              rows[row].result);
+        CHECK(seen.state == rows[row].state);
+        CHECK(seen.target_c == rows[row].target && seen.fan_pct == rows[row].fan_after);
+        CHECK(seen.remaining_min == rows[row].remaining && seen.total_min == rows[row].total);
+        CHECK(heater == (rows[row].state == SH01R_STATE_DRYING));
+        CHECK(light == (rows[row].state != SH01R_STATE_OFF));
+        CHECK(seen.fw_major == 1u && seen.fw_minor == 0u && seen.profile == 0xFFu);
+    }
+
+    /* A new seq is required; NOP and damaged frames do nothing. */
+    prepare(STANDBY);
+    CHECK(send(7u, SH01R_OP_START, 50u, 60u, 50u) == SH01R_RES_OK);
+    tick(30000u);
+    exchange();
+    CHECK(seen.remaining_min == 60u && controller_get()->remaining_s < 3600u - 29u);
+    CHECK(send(7u, SH01R_OP_STOP, 0u, 0u, 0u) == SH01R_RES_OK && seen.state == SH01R_STATE_DRYING);
+    const sh01r_cmd_t stop = {8u, SH01R_OP_STOP, 0u, 0u, 0u};
+    sh01r_cmd_pack(&stop, command_frame);
+    command_frame[7] ^= 1u;
+    exchange();
+    exchange();
+    CHECK(seen.ack_seq == 7u && seen.state == SH01R_STATE_DRYING);
+
+    /* A remote cycle persists and resumes exactly like a panel cycle. */
+    reboot();
+    exchange();
+    CHECK(seen.state == SH01R_STATE_DRYING && (seen.flags & SH01R_FLAG_RESUMED));
+    CHECK(seen.target_c == 50u && seen.fan_pct == 50u && seen.ack_result == SH01R_RES_NONE);
+
+    /* Remote edits must not release the NTC plate hysteresis. */
+    adc_value = 1418u;
+    tick(300u);
+    adc_value = 1500u;
+    tick(300u);
+    CHECK(!heater);
+    CHECK(send(9u, SH01R_OP_SET_TEMP, 70u, 0u, 0u) == SH01R_RES_OK && !heater);
+    CHECK(send(10u, SH01R_OP_START, 70u, 60u, 50u) == SH01R_RES_OK && !heater);
+
+    /* Edits every second must not stop the countdown. */
+    adc_value = 20480u;
+    tick(300u);
+    uint32_t before = controller_get()->remaining_s;
+    for (uint8_t i = 0u; i < 20u; ++i) {
+        const sh01r_cmd_t edit = {(uint8_t)(20u + i), SH01R_OP_SET_FAN, 0u, 0u,
+                                  i & 1u ? 50u : 60u};
+        sh01r_cmd_pack(&edit, command_frame);
+        exchange();
+    }
+    CHECK(before - controller_get()->remaining_s >= 19u);
+
+    tick(3600000u);
+    exchange();
+    CHECK(seen.state == SH01R_STATE_FINISHED && seen.remaining_min == 0u && !heater);
+    CHECK(seen.error_code == 0u && seen.chamber_c_x10 == 270 && seen.ntc_adc_x10 == 20480u);
+    printf("remote: command validation and dispatch passed (%u checks)\n", checks);
+    return 0;
+}

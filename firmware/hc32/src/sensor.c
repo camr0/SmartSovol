@@ -310,13 +310,19 @@ void sensor_init(uint32_t now) {
     select_source(now);
     bus_recover();
 }
+static bool sht_pending(void) {
+    return sht_state == SHT_RESET_WAIT || sht_state == SHT_SERIAL_WAIT ||
+           sht_state == SHT_MEASURE_WAIT;
+}
+bool sensor_bus_idle(void) {
+    return !sht_pending() && (aht_paused || (state != INIT_WAIT && state != MEASURE_WAIT));
+}
 void sensor_task(uint32_t now) {
     sht_task(hal_millis());
     now = hal_millis();
     select_source(now);
     bool need_reserve = sht_confirmed_failure || source == SENSOR_AHT20;
-    bool primary_pending = sht_state == SHT_RESET_WAIT || sht_state == SHT_SERIAL_WAIT ||
-                           sht_state == SHT_MEASURE_WAIT;
+    bool primary_pending = sht_pending();
     if (need_reserve) {
         if (aht_paused) {
             /* Discard a conversion that may have completed before pausing:

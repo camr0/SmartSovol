@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 static unsigned checks, reads, read_at, edges;
+static unsigned stretch, stretched;
 static bool inputs[256], input_direction, sda = true, scl_stuck, sda_stuck;
 static struct {
     bool input, value;
@@ -24,7 +25,14 @@ void hal_scl(bool high) {
         trace[edges++].value = sda;
     }
 }
-bool hal_scl_read(void) { return !scl_stuck; }
+bool hal_scl_read(void) {
+    if (stretched < stretch) {
+        ++stretched;
+        return false;
+    }
+    stretched = 0u;
+    return !scl_stuck;
+}
 void hal_sda_output(bool high) {
     sda = high;
     input_direction = false;
@@ -40,6 +48,7 @@ bool hal_sda_read(void) {
 }
 static void reset(void) {
     reads = read_at = edges = 0u;
+    stretch = stretched = 0u;
     input_direction = scl_stuck = sda_stuck = false;
     sda = true;
     memset(trace, 0, sizeof trace);
@@ -94,6 +103,19 @@ int main(void) {
     reset();
     sda_stuck = true;
     CHECK(!bus_read(0x38u, out, 6u) && bus_last_error() == BUS_SDA_LOW);
+    /* Each transfer is 36 clock edges: a slave stretching every one of them
+     * stays under the per-bit limit but must exhaust a total budget. */
+    for (unsigned budget = 0u; budget <= 200u; budget += 100u) {
+        reset();
+        stretch = 3u;
+        queue(true);
+        for (unsigned i = 0u; i < 4u; ++i)
+            queue(false);
+        bus_stretch_budget(budget);
+        CHECK(bus_write(0x38u, cmd, 3u) == (budget != 100u));
+        CHECK(bus_last_error() == (budget == 100u ? BUS_SCL_LOW : BUS_OK));
+    }
+    bus_stretch_budget(0u);
     reset();
     bus_recover();
     CHECK(edges == 10u && sda && !input_direction);

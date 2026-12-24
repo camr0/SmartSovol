@@ -1,0 +1,176 @@
+#include <string.h>
+#include <unity.h>
+
+#include "dryer_link.h"
+
+void setUp() {}
+void tearDown() {}
+
+static sh01r_status_t dryer(uint8_t ackSeq = 0, uint8_t ackResult = SH01R_RES_NONE) {
+    sh01r_status_t s{};
+    s.state = SH01R_STATE_DRYING;
+    s.chamber_c_x10 = -123;
+    s.humidity_x10 = 0x1234;
+    s.ntc_adc_x10 = SH01R_U16_UNKNOWN;
+    s.target_c = 55;
+    s.fan_pct = 80;
+    s.remaining_min = 0x0102;
+    s.total_min = 5760;
+    s.flags = SH01R_FLAG_HEATER_ON | SH01R_FLAG_SENSOR_SHT4X;
+    s.error_code = 3;
+    s.profile = 0xFF;
+    s.ack_seq = ackSeq;
+    s.ack_result = ackResult;
+    s.fw_major = 1;
+    s.fw_minor = 2;
+    return s;
+}
+
+static bool feed(DryerLink &link, const sh01r_status_t &s, uint32_t now) {
+    uint8_t raw[SH01R_STATUS_LEN];
+    sh01r_status_pack(&s, raw);
+    return link.receive(raw, sizeof raw, now);
+}
+
+static sh01r_cmd_t presented(const DryerLink &link) {
+    uint8_t raw[SH01R_CMD_LEN];
+    link.commandFrame(raw);
+    sh01r_cmd_t c{};
+    TEST_ASSERT_TRUE(sh01r_cmd_unpack(raw, &c));
+    return c;
+}
+
+static void test_status_decodes_through_link() {
+    DryerLink link;
+    const sh01r_status_t in = dryer(9, SH01R_RES_OK);
+    TEST_ASSERT_TRUE(feed(link, in, 100));
+    const sh01r_status_t &out = link.status();
+    TEST_ASSERT_EQUAL_INT16(-123, out.chamber_c_x10);
+    TEST_ASSERT_EQUAL_UINT16(0x1234, out.humidity_x10);
+    TEST_ASSERT_EQUAL_UINT16(SH01R_U16_UNKNOWN, out.ntc_adc_x10);
+    TEST_ASSERT_EQUAL_UINT16(0x0102, out.remaining_min);
+    TEST_ASSERT_EQUAL_UINT16(5760, out.total_min);
+    TEST_ASSERT_EQUAL_UINT8(9, out.ack_seq);
+    TEST_ASSERT_EQUAL_UINT8(2, out.fw_minor);
+}
+
+static void test_bad_frames_are_ignored() {
+    const struct {
+        const char *name;
+        size_t len;
+        int corrupt;  // byte index to flip, -1 = none
+    } cases[] = {{"short", 23, -1}, {"long", 25, -1},    {"magic", 24, 0},
+                 {"version", 24, 1}, {"payload", 24, 5}, {"crc", 24, 23}};
+    for (const auto &c : cases) {
+        DryerLink link;
+        uint8_t raw[SH01R_STATUS_LEN + 1] = {};
+        const sh01r_status_t s = dryer();
+        sh01r_status_pack(&s, raw);
+        if (c.corrupt >= 0)
+            raw[c.corrupt] ^= 0x01;
+        TEST_ASSERT_FALSE_MESSAGE(link.receive(raw, c.len, 10), c.name);
+        TEST_ASSERT_FALSE_MESSAGE(link.online(10), c.name);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, link.framesBad(), c.name);
+    }
+}
+
+static void test_command_is_presented() {
+    DryerLink link;
+    TEST_ASSERT_EQUAL_UINT8(SH01R_OP_NOP, presented(link).op);
+    feed(link, dryer(), 0);
+    TEST_ASSERT_TRUE(link.submit(SH01R_OP_START, 50, 360, 100, 1) == Outcome::Pending);
+    const sh01r_cmd_t c = presented(link);
+    TEST_ASSERT_EQUAL_UINT8(1, c.seq);
+    TEST_ASSERT_EQUAL_UINT8(SH01R_OP_START, c.op);
+    TEST_ASSERT_EQUAL_UINT8(50, c.temp_c);
+    TEST_ASSERT_EQUAL_UINT16(360, c.minutes);
+    TEST_ASSERT_EQUAL_UINT8(100, c.fan_pct);
+    TEST_ASSERT_TRUE(link.submit(SH01R_OP_STOP, 0, 0, 0, 2) == Outcome::Busy);
+    TEST_ASSERT_EQUAL_UINT8(SH01R_OP_START, presented(link).op);
+}
+
+static void test_ack_handling() {
+    const struct {
+        const char *name;
+        uint8_t ackSeq, ackResult;
+        Outcome expect;
+    } cases[] = {
+        {"ok", 1, SH01R_RES_OK, Outcome::Ok},
+        {"range", 1, SH01R_RES_BAD_RANGE, Outcome::BadRange},
+        {"state", 1, SH01R_RES_BAD_STATE, Outcome::BadState},
+        {"op", 1, SH01R_RES_BAD_OP, Outcome::BadOp},
+        {"fault", 1, SH01R_RES_FAULT, Outcome::Fault},
+        {"unknown code", 1, 200, Outcome::BadOp},
+        {"other seq", 7, SH01R_RES_OK, Outcome::Pending},
+        {"nothing processed", 1, SH01R_RES_NONE, Outcome::Pending},
+    };
+    for (const auto &c : cases) {
+        DryerLink link;
+        feed(link, dryer(), 0);
+        link.submit(SH01R_OP_STOP, 0, 0, 0, 1);
+        feed(link, dryer(c.ackSeq, c.ackResult), 1000);
+        TEST_ASSERT_TRUE_MESSAGE(link.last().outcome == c.expect, c.name);
+        const sh01r_cmd_t f = presented(link);
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(1, f.seq, c.name);
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(
+            c.expect == Outcome::Pending ? SH01R_OP_STOP : SH01R_OP_NOP, f.op, c.name);
+    }
+}
+
+static void test_next_seq_skips_the_one_the_dryer_last_processed() {
+    const struct {
+        const char *name;
+        uint8_t ackSeq, ackResult, expect;
+    } cases[] = {
+        {"esp rebooted", 1, SH01R_RES_OK, 2},
+        {"unrelated ack", 40, SH01R_RES_OK, 1},
+        {"dryer rebooted", 0, SH01R_RES_NONE, 1},
+    };
+    for (const auto &c : cases) {
+        DryerLink link;
+        feed(link, dryer(c.ackSeq, c.ackResult), 0);
+        link.submit(SH01R_OP_STOP, 0, 0, 0, 1);
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(c.expect, presented(link).seq, c.name);
+    }
+}
+
+static void test_unacked_command_times_out_and_is_withdrawn() {
+    // Across the millis() wrap.
+    const uint32_t t0 = UINT32_MAX - 4000;
+    DryerLink link;
+    feed(link, dryer(), t0);
+    link.submit(SH01R_OP_START, 50, 60, 100, t0);
+    link.tick(t0 + 9999);
+    TEST_ASSERT_TRUE(link.last().outcome == Outcome::Pending);
+    link.tick(t0 + 10000);
+    TEST_ASSERT_TRUE(link.last().outcome == Outcome::Timeout);
+    TEST_ASSERT_EQUAL_UINT8(SH01R_OP_NOP, presented(link).op);
+    // A late ack must not rewrite the reported result.
+    feed(link, dryer(1, SH01R_RES_OK), t0 + 10500);
+    TEST_ASSERT_TRUE(link.last().outcome == Outcome::Timeout);
+}
+
+static void test_offline_detection() {
+    DryerLink link;
+    TEST_ASSERT_TRUE(link.submit(SH01R_OP_STOP, 0, 0, 0, 0) == Outcome::Offline);
+    feed(link, dryer(), 1000);
+    TEST_ASSERT_TRUE(link.online(5999));
+    TEST_ASSERT_FALSE(link.online(6000));
+    TEST_ASSERT_TRUE(link.submit(SH01R_OP_STOP, 0, 0, 0, 6000) == Outcome::Offline);
+    TEST_ASSERT_EQUAL_UINT8(SH01R_OP_NOP, presented(link).op);
+    // Stays offline after millis() has gone all the way round.
+    link.tick(6000);
+    TEST_ASSERT_FALSE(link.online(1001));
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_status_decodes_through_link);
+    RUN_TEST(test_bad_frames_are_ignored);
+    RUN_TEST(test_command_is_presented);
+    RUN_TEST(test_ack_handling);
+    RUN_TEST(test_next_seq_skips_the_one_the_dryer_last_processed);
+    RUN_TEST(test_unacked_command_times_out_and_is_withdrawn);
+    RUN_TEST(test_offline_detection);
+    return UNITY_END();
+}

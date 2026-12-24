@@ -1,0 +1,6 @@
+[submodule "third_party/Sovol_SH01mod"]
+	path = third_party/Sovol_SH01mod
+	url = https://github.com/reziarlleh/Sovol_SH01mod.git
+[submodule "third_party/sh01_flasher"]
+	path = third_party/sh01_flasher
+	url = https://github.com/k9ksu/sh01_flasher.git

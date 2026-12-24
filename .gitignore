@@ -1,0 +1,4 @@
+.venv/
+*.bin
+.ghidra-install.log
+firmware/stock/*.hex

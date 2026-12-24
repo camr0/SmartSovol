@@ -210,6 +210,7 @@ void begin() {
     config.lwt_topic = will.c_str();
     config.lwt_msg = "offline";
     config.lwt_retain = 1;
+    config.keepalive = 15;  // broker sends the "offline" will ~23 s after the bridge drops (default 120 s)
     config.buffer_size = 1024;
     config.reconnect_timeout_ms = kRetryMs;
     config.network_timeout_ms = 5000;

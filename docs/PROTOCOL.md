@@ -17,11 +17,11 @@ Both are plain transfers: no register address byte. The ESP32 keeps the current 
 
 ## Boot session
 
-- The HC32 picks a 16-bit `boot_id` once per boot, never 0, at its first exchange: plate-ADC noise, a RAM word that startup doesn't initialise, SysTick and the time are mixed together. Every status frame carries it.
+- The HC32 picks a 16-bit `boot_id` once per boot, never 0, at its first exchange: plate-ADC noise, the SysTick phase and the millisecond time of that exchange are mixed together. Every status frame carries it.
 - Every command frame carries `boot_echo`, the `boot_id` from the last valid status frame the ESP32 received (0 before the first).
 - The HC32 runs a command only if `boot_echo` equals its `boot_id`. So a command made before a reboot is never run after it, however many status frames are lost around the reboot.
 - A changed `boot_id` tells the ESP32 the dryer rebooted. It counts it and withdraws any pending command as `unknown`: it may have run before the reboot.
-- The id is not secret and not authentication. Two boots share one with a chance of about 1 in 65535.
+- The id is not secret and not authentication. None of its sources is a strong random source, so two boots can share an id more often than 1 in 65536; that only matters if a command is pending across the reboot. Check on hardware that it varies between power cycles and resets.
 
 ## Commands and acks
 

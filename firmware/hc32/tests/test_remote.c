@@ -231,6 +231,16 @@ int main(void) {
     exchange();
     CHECK(controller_get()->mode == MODE_DRY);
 
+    /* A STOP arriving with a fresh overheat reading latches the fault instead of
+     * swallowing it, so a later remote START can't resume unacknowledged. */
+    prepare(DRYING);
+    sample.temperature_x10 = 730;
+    CHECK(send(5u, SH01R_OP_STOP, 0u, 0u, 0u) == SH01R_RES_FAULT);
+    CHECK(seen.state == SH01R_STATE_FAULT && !heater);
+    sample.temperature_x10 = 270;
+    tick(300u);
+    CHECK(send(6u, SH01R_OP_START, 50u, 60u, 50u) == SH01R_RES_FAULT && !heater);
+
     /* An edit reaches Flash with the next checkpoint, not before. */
     static const struct {
         uint32_t wait;
@@ -261,6 +271,9 @@ int main(void) {
     CHECK(!heater);
     CHECK(send(9u, SH01R_OP_SET_TEMP, 70u, 0u, 0u) == SH01R_RES_OK && !heater);
     CHECK(send(10u, SH01R_OP_START, 70u, 60u, 50u) == SH01R_RES_OK && !heater);
+    /* ...nor can a stop/start cycle skip the cool-down to the re-enable level. */
+    CHECK(send(11u, SH01R_OP_STOP, 0u, 0u, 0u) == SH01R_RES_OK);
+    CHECK(send(12u, SH01R_OP_START, 70u, 60u, 50u) == SH01R_RES_OK && !heater);
 
     /* Edits every second must not stop the countdown. */
     adc_value = 20480u;

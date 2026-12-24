@@ -118,6 +118,19 @@ static uint8_t safety(uint32_t now) {
         return 3u;
     return 0u;
 }
+/* Stop a running cycle from the panel or remotely. A safety condition that is
+ * live at that moment latches as a fault first: stopping must never swallow it. */
+static bool stop_cycle(uint32_t now) {
+    if (state.mode == MODE_DRY) {
+        uint8_t error = safety(now);
+        if (error) {
+            fault(error, now);
+            return false;
+        }
+    }
+    off(true);
+    return true;
+}
 static uint16_t current_errors(uint32_t now) {
     uint16_t mask = state.error ? (uint16_t)(1u << state.error) : 0u;
     bool valid = sensor_ok(now);
@@ -176,7 +189,6 @@ static void begin_drying(uint8_t target, uint8_t hours, uint32_t seconds, uint8_
         last_checkpoint = now;
         state.time_screen = false;
         last_screen = now;
-        plate_latched = false;
         dirty = true;
     }
 }
@@ -393,7 +405,8 @@ void controller_init(uint32_t now) {
     dirty = true;
     adc_checked = false;
     plate_ok = false;
-    plate_latched = false;
+    /* Unknown plate temperature counts as hot until a sample proves it cool. */
+    plate_latched = true;
     outputs(false, false);
     hal_sound_stop();
     lcd_enable(state.mode != MODE_OFF);
@@ -410,14 +423,20 @@ void controller_task(uint32_t now) {
         if (state.mode == MODE_OFF) {
             wake(now);
             render(now);
-        } else
-            off(true);
+        } else if (!stop_cycle(now))
+            render(now); /* show the fault that refused the stop */
         return;
     }
     if (due(now, next_adc)) {
         plate_ok = hal_adc(&plate_adc);
         adc_checked = true;
         next_adc = now + 250u;
+        /* Plate hysteresis tracks every sample in every mode, so stopping and
+         * restarting a cycle can't skip the cool-down to the re-enable level. */
+        if (plate_ok && plate_adc < SH01_PLATE_OFF_ADC_X10)
+            plate_latched = true;
+        else if (plate_ok && plate_adc >= SH01_PLATE_ON_ADC_X10)
+            plate_latched = false;
     }
     for (i = 0u; i < 3u; ++i)
         if (event[i]) {
@@ -475,10 +494,6 @@ void controller_task(uint32_t now) {
             }
             last_checkpoint = now;
         }
-        if (plate_adc < SH01_PLATE_OFF_ADC_X10)
-            plate_latched = true;
-        else if (plate_adc >= SH01_PLATE_ON_ADC_X10)
-            plate_latched = false;
         /* Preserve the factory integer-C comparison; no invented PID. */
         outputs(sensor_get()->temperature_x10 / 10 <= (int16_t)state.target_c && !plate_latched,
                 true);
@@ -503,14 +518,15 @@ static uint8_t remote_preset(uint16_t minutes) {
             return time_presets_h[i];
     return 0u;
 }
-static sh01r_result_t remote_stop(void) {
+static sh01r_result_t remote_stop(uint32_t now) {
     /* Heating is already off in a fault. Powering off here would clear the
      * latch without anybody at the device having seen it. */
     if (state.mode == MODE_FAULT)
         return SH01R_RES_FAULT;
     if (state.mode == MODE_OFF)
         return SH01R_RES_OK;
-    off(true);
+    if (!stop_cycle(now))
+        return SH01R_RES_FAULT;
     return state.error ? SH01R_RES_FAULT : SH01R_RES_OK;
 }
 sh01r_result_t controller_remote(const sh01r_cmd_t *cmd, uint32_t now) {
@@ -526,7 +542,7 @@ sh01r_result_t controller_remote(const sh01r_cmd_t *cmd, uint32_t now) {
         valid = remote_temp(target) && remote_fan(fan) && hours;
         break;
     case SH01R_OP_STOP:
-        return remote_stop();
+        return remote_stop(now);
     case SH01R_OP_SET_TEMP:
         target = cmd->temp_c;
         valid = remote_temp(target);
@@ -578,7 +594,6 @@ sh01r_result_t controller_remote(const sh01r_cmd_t *cmd, uint32_t now) {
         hal_click();
         return SH01R_RES_OK;
     }
-    bool latched = state.mode == MODE_DRY && plate_latched;
     if (state.mode == MODE_OFF) {
         wake(now);
         if (state.mode == MODE_FAULT)
@@ -587,8 +602,6 @@ sh01r_result_t controller_remote(const sh01r_cmd_t *cmd, uint32_t now) {
     begin_drying(target, hours, seconds, fan, now);
     if (state.mode != MODE_DRY)
         return SH01R_RES_FAULT;
-    /* A remote restart must not release the NTC plate hysteresis early. */
-    plate_latched = latched;
     error_view = target_view = false;
     hal_click();
     return SH01R_RES_OK;

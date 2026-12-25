@@ -69,7 +69,7 @@ void boot_begin(boot_t *b, uint32_t now) {
 static void accept(boot_t *b, const sh01b_reply_t *offer, uint32_t now) {
     uint32_t length = offer->image_len;
     bool ok;
-    if (length > SH01B_APP_MAX) {
+    if (!length || length > SH01B_APP_MAX) { /* length 0 offers nothing */
         finish(b, now, SH01B_FAIL_HEADER);
         return;
     }

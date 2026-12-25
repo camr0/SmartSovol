@@ -35,17 +35,13 @@ void LiveNumber::control(float value) { this->parent_->set_live(this->op_, value
 
 void CancelUpdateButton::press_action() { this->parent_->cancel_update(); }
 
-// Short: Home Assistant keeps 255 characters, and the status is appended.
-static const char *const UPDATE_SUMMARY = "Stop drying first. The dryer restarts and shows UPd?: hold M on the dryer "
-                                          "for 2 seconds to install (power key cancels).";
-
 void DryerFirmwareUpdate::set_latest(uint8_t major, uint8_t minor) {
     char version[8];
     snprintf(version, sizeof version, "%u.%u", major, minor);
     this->latest_ = major << 8 | minor;
     this->update_info_.latest_version = version;
     this->update_info_.title = "SmartSovol dryer firmware";
-    this->update_info_.summary = UPDATE_SUMMARY;
+    this->update_info_.summary = kUpdateSummary;
 }
 
 void DryerFirmwareUpdate::follow(const char *installed, bool active, int progress, const char *status) {
@@ -64,7 +60,7 @@ void DryerFirmwareUpdate::follow(const char *installed, bool active, int progres
         state = update::UPDATE_STATE_AVAILABLE;
     else
         state = update::UPDATE_STATE_NO_UPDATE;
-    std::string summary = UPDATE_SUMMARY;
+    std::string summary = kUpdateSummary;
     if (status[0] != '\0')
         summary.append("\n\nDryer update: ").append(status);
     const bool has_progress = progress >= 0;

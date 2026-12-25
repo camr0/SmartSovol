@@ -73,7 +73,7 @@ typedef struct {
     bool installed;     /* a valid app is there before the update */
     press_t press[2];
     unsigned lost_after; /* exchanges before the bridge vanishes; 0 = never */
-    uint32_t slow_ms;    /* while asking: every other exchange takes this long */
+    uint32_t stall_ms;   /* while asking: every other exchange takes this long, not EXCHANGE_MS */
     bool no_offer;      /* the bridge offers no image */
     bool bad_session;   /* every reply carries a stale session */
     bool reorder;       /* every 5th DATA reply is for the wrong offset */
@@ -108,7 +108,10 @@ void boot_port_show_result(sh01b_fail_t fail) {
     failed_shown |= fail != SH01B_FAIL_NONE;
 }
 
-/* ---- Fake bridge ---- */
+/* ---- Fake bridge ----
+ * An exchange takes about 110 ms on the chip (docs/UPDATE.md "Key sampling"),
+ * so with SH01B_POLL_IDLE_MS the keys are read about every 130 ms. */
+#define EXCHANGE_MS 110u
 static uint8_t image[SH01B_APP_MAX], old_image[3000];
 static unsigned data_sent, exchanges;
 static uint8_t fail_seen;
@@ -138,8 +141,7 @@ bool boot_port_exchange(const uint8_t out[SH01B_STATUS_LEN], uint8_t in[SH01B_RE
     CHECK(s.session && s.boot_major == 2u && s.boot_minor == 0u);
     CHECK(((s.flags & SH01B_FLAG_APP_VALID) != 0u) == boot_app_valid());
     recovered |= s.state == SH01B_STATE_WAIT_CONFIRM && fail_seen;
-    if (s.state == SH01B_STATE_WAIT_CONFIRM && ++exchanges % 2u)
-        now += sc->slow_ms;
+    now += s.state == SH01B_STATE_WAIT_CONFIRM && ++exchanges % 2u && sc->stall_ms ? sc->stall_ms : EXCHANGE_MS;
     r.session_echo = sc->bad_session ? (uint16_t)(s.session ^ 1u) : s.session;
     switch (s.state) {
     case SH01B_STATE_WAIT_CONFIRM:
@@ -220,8 +222,9 @@ static void scenarios(void) {
     static const scenario_t rows[] = {
         /* Approval at the dryer */
         {"hold M", true, {HOLD}, .len = 1001, .outcome = BOOT_START_APP, .new_app = true},
-        {"hold M just over 2 s", true, {M_KEY(3000u, 2100u)}, .len = 1001, .outcome = BOOT_START_APP, .new_app = true},
-        {"hold M just under 2 s", true, {M_KEY(3000u, 1900u)}, .len = 1001, .outcome = BOOT_START_APP,
+        /* Keys are read every 130 ms: the hold is seen to last 2 s within 2.26 s */
+        {"hold M 2.3 s", true, {M_KEY(3000u, 2300u)}, .len = 1001, .outcome = BOOT_START_APP, .new_app = true},
+        {"hold M just under 2 s", true, {M_KEY(3000u, 1990u)}, .len = 1001, .outcome = BOOT_START_APP,
          .fail = SH01B_FAIL_TIMEOUT},
         {"two short holds don't add up", true, {M_KEY(3000u, 1500u), M_KEY(5000u, 1500u)}, .len = 1001,
          .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
@@ -240,15 +243,22 @@ static void scenarios(void) {
          .len = 1001, .outcome = BOOT_STAY, .fail = SH01B_FAIL_TIMEOUT},
         {"no app: M held since before, a bounce", false, {M_KEY(0u, 3000u), M_KEY(3020u, FOREVER)}, .len = 1001,
          .outcome = BOOT_STAY, .fail = SH01B_FAIL_TIMEOUT},
+        /* Seen up on one read only: not the 50 ms a release needs */
+        {"no app: M held since before, let go between reads", false, {M_KEY(0u, 3050u), M_KEY(3150u, FOREVER)},
+         .len = 1001, .outcome = BOOT_STAY, .fail = SH01B_FAIL_TIMEOUT},
         {"a bounce in the hold", true, {M_KEY(3000u, 1000u), M_KEY(4020u, 1500u)}, .len = 1001,
          .outcome = BOOT_START_APP, .new_app = true},
-        {"slow bus, hold M", true, {HOLD}, .slow_ms = 30u, .len = 1001, .outcome = BOOT_START_APP, .new_app = true},
-        /* Pressed during a slow exchange: the hold counts from when M was read */
-        {"slow bus, M just under 2 s", true, {M_KEY(2965u, 1990u)}, .slow_ms = 30u, .len = 1001,
+        /* Reads 290 ms apart, just under the gap limit, still time the hold */
+        {"slow bus, hold M", true, {M_KEY(3000u, 3000u)}, .stall_ms = 270u, .len = 1001, .outcome = BOOT_START_APP,
+         .new_app = true},
+        /* Reads at 420k and 420k + 290 ms: pressed just after one, the hold
+         * counts from the next, so 2.2 s of pressing is seen as 1.81 s */
+        {"slow bus: the hold counts from when M is read", true, {M_KEY(3361u, 2200u)}, .stall_ms = 270u,
+         .len = 1001, .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
+        /* Reads 310 ms apart, just over the gap limit */
+        {"stalled bus: the hold starts over", true, {M_KEY(3000u, 3000u)}, .stall_ms = 290u, .len = 1001,
          .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
-        {"stalled bus: the hold starts over", true, {HOLD}, .slow_ms = 1000u, .len = 1001, .outcome = BOOT_START_APP,
-         .fail = SH01B_FAIL_TIMEOUT},
-        {"bridge gone before the hold ends", true, {HOLD}, .lost_after = 100u, .len = 1001,
+        {"bridge gone before the hold ends", true, {HOLD}, .lost_after = 30u, .len = 1001,
          .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
         /* The bridge */
         {"largest image", true, {HOLD}, .len = SH01B_APP_MAX, .outcome = BOOT_START_APP, .new_app = true},
@@ -262,6 +272,8 @@ static void scenarios(void) {
         {"out of order chunks", true, {HOLD}, .reorder = true, .len = 1001, .outcome = BOOT_START_APP,
          .new_app = true},
         {"too long", true, {HOLD}, .len = SH01B_APP_MAX + 1u, .outcome = BOOT_START_APP, .fail = SH01B_FAIL_HEADER},
+        /* Length 0 offers nothing: the record and the app stay as they are */
+        {"empty offer", true, {HOLD}, .len = 0u, .outcome = BOOT_START_APP, .fail = SH01B_FAIL_HEADER},
         {"crc mismatch", true, {HOLD}, .len = 1001, .crc_xor = 1u, .outcome = BOOT_STAY, .fail = SH01B_FAIL_CRC},
         {"not a SmartSovol app", true, {HOLD}, .len = 1001, .foreign = true, .outcome = BOOT_STAY,
          .fail = SH01B_FAIL_HEADER},

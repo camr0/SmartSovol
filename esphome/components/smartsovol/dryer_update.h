@@ -9,6 +9,12 @@
 #include "dryer_link.h"
 #include "sh01_boot.h"
 
+// The update card's summary; the "Dryer update" status is appended. Short: Home
+// Assistant keeps 255 characters. The status says whether the power key
+// cancels: in recovery it doesn't.
+static const char *const kUpdateSummary = "Stop drying first. The dryer restarts and shows UPd?: hold M on the dryer "
+                                          "for 2 seconds to install.";
+
 // The HC32 application binary embedded at compile time.
 struct FirmwareImage {
     const uint8_t *data = nullptr;  // nullptr = no image bundled

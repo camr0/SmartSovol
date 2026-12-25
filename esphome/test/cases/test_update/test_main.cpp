@@ -248,7 +248,9 @@ static void test_power_cut_mid_transfer_starts_over() {
 
     rig.dryerReboots();  // a new session; no valid app now
     rig.exchanges(3);
+    // The card, summary and status, offers no cancel: there is no app to go back to.
     TEST_ASSERT_EQUAL_STRING("hold M on the dryer for 2 seconds", rig.text());
+    TEST_ASSERT_NULL(strstr(kUpdateSummary, "power"));
     rig.holdM();
     for (int i = 0; i < 5000 && rig.inBoot; ++i)
         rig.exchange();

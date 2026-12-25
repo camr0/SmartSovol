@@ -16,8 +16,9 @@ Wire format and constants: `protocol/sh01_boot.h`.
   pressed meanwhile or M bounces. M is read apart from the other keys. A short
   press does nothing.
 - The hold is timed from the key samples, each taken before that poll's I2C
-  exchange. Samples more than 50 ms apart start the hold over, so a slow or
-  stalled bus never counts as time M was seen held.
+  exchange, about every 130 ms (see Key sampling). Samples more than
+  `SH01_BOOT_KEY_GAP_MS` (300 ms) apart start the hold over, so a bus the
+  bridge stalls never counts as time M was seen held.
 - The image is taken only from a `HEADER` in the same exchange that completes
   the hold. If the bridge has gone, nothing is erased and the old app stays.
 - Power or up cancels while a valid app remains. Nothing has to be pressed for
@@ -32,6 +33,29 @@ Wire format and constants: `protocol/sh01_boot.h`.
   compromised when someone approves an update, it can supply its own image.
   Only signatures would close that; there is no room reserved for them.
 - CRC-32 and CRC-16 detect transfer errors only. They are not security.
+
+## Key sampling
+
+The bootloader runs at the 4 MHz reset clock and reads the keys once per
+loop: keys, one exchange, then `SH01B_POLL_IDLE_MS` (20 ms) of waiting.
+Counted from the compiled bootloader (`hal_delay_us`, `src/bus.c`):
+
+- An exchange is 1,090 `pause_bus()` calls: write 16 bytes (start 4,
+  17 bytes × 27, stop 4 = 467) plus read 28 bytes (start 4, address 27,
+  28 × 21, stop 4 = 623).
+- Each nominal 10 µs pause takes about 320 cycles, about 80 µs: a
+  `__udivsi3` call to work out the loop count, then 10 × 24 cycles.
+- Pin changes add about 20 ms: 254 `pin_cfg` calls of about 165 cycles and
+  836 `write_pin` calls of about 45.
+
+So an exchange takes about 110 ms and a loop about 130 ms, more if the
+bridge stretches the clock. `SH01_BOOT_KEY_GAP_MS` (300 ms) sits well above
+that, so only a stall restarts the hold. M is seen released once it reads up
+on samples `SH01_BOOT_RELEASE_MS` (50 ms) apart, which at this rate is two
+samples in a row. A hold is seen to last 2 s within about 2.26 s of pressing;
+a press shorter than 2 s never approves. `firmware/hc32/tests/test_boot.c`
+runs the bootloader with 110 ms exchanges, and with stalls just under and
+just over the gap limit.
 
 ## Kept RAM
 
@@ -89,8 +113,9 @@ received while receiving, then `donE` or `FAIL`.
    bridge every `SH01B_POLL_IDLE_MS`: write a status frame (WAIT_CONFIRM),
    then read a reply frame. The bridge answers each status with a `HEADER`
    reply: the image's length and CRC-32.
-3. Home Assistant shows "hold M on the dryer for 2 seconds (power key
-   cancels)", without the cancel hint in recovery. The person holds M. After
+3. Home Assistant's **Dryer update** status shows "hold M on the dryer for
+   2 seconds (power key cancels)", without the cancel hint in recovery; the
+   update card's summary appends that status and has no hint of its own. The person holds M. After
    `SH01B_HOLD_MS` of one continuous press, begun during this prompt after a
    release, the bootloader takes the `HEADER` of that exchange (without one
    it waits while M stays held), checks the length (1..`SH01B_APP_MAX`;

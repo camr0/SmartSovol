@@ -15,8 +15,9 @@
  * ends a hold nor arms one. */
 #define SH01_BOOT_RELEASE_MS 50u
 /* Key samples further apart than this saw nothing in between: what they
- * timed starts over. */
-#define SH01_BOOT_KEY_GAP_MS 50u
+ * timed starts over. A normal loop samples about every 130 ms
+ * (docs/UPDATE.md "Key sampling"); only a stalled bus gets this far. */
+#define SH01_BOOT_KEY_GAP_MS 300u
 
 typedef enum { BOOT_STAY, BOOT_START_APP } boot_next_t;
 /* The keys held, read each on its own. */

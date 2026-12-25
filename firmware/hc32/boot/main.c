@@ -27,12 +27,14 @@ static uint32_t millis(void) {
 /* ---- Randomness. No hardware RNG on this part, so two sources are folded
  * into a pool: the core clock cycles (SysTick) across WDT counter ticks, the
  * WDT running on its own ~10 kHz RC oscillator, and plate-ADC noise when a
- * reading succeeds. The grace samples both; the WDT timing must vary or no
- * code is issued. ---- */
+ * reading succeeds. The grace samples both. The check only catches a dead
+ * source: at the 4 MHz reset clock the polled WDT timing is quantized to the
+ * loop period, so it varies little, and an open or shorted NTC sits at a rail.
+ * If neither source varied at all across the grace, no code is issued. ---- */
 #define WDT_TICKS 4u
 #define WDT_STUCK_SPINS 20000u /* several ms without a WDT tick: not running */
-#define NOISE_MIN_VALUES 8u    /* distinct low nibbles of the WDT timing, of 16 */
-static uint32_t pool, nibbles;
+static uint32_t pool, cycles_min = UINT32_MAX, cycles_max;
+static uint16_t adc_min = UINT16_MAX, adc_max;
 static void stir(uint32_t value) {
     pool = (pool ^ value) * 0x01000193u;
     pool ^= pool >> 13;
@@ -58,17 +60,19 @@ static uint32_t wdt_cycles(void) {
 static void sample(void) {
     uint32_t cycles = wdt_cycles();
     uint16_t adc;
-    if (cycles)
-        nibbles |= 1u << (cycles & 15u);
+    if (cycles) {
+        cycles_min = cycles < cycles_min ? cycles : cycles_min;
+        cycles_max = cycles > cycles_max ? cycles : cycles_max;
+    }
     stir(cycles);
-    if (hal_adc(&adc))
+    if (hal_adc(&adc)) {
+        adc_min = adc < adc_min ? adc : adc_min;
+        adc_max = adc > adc_max ? adc : adc_max;
         stir(adc);
+    }
 }
 bool boot_port_entropy_ok(void) {
-    unsigned values = 0u;
-    for (uint32_t n = nibbles; n; n &= n - 1u)
-        ++values;
-    return values >= NOISE_MIN_VALUES;
+    return (cycles_max && cycles_max > cycles_min) || (adc_max && (unsigned)(adc_max - adc_min) >= 2u);
 }
 uint32_t boot_port_random(boot_random_t use) {
     for (unsigned i = 0u; i < 4u; ++i)
@@ -175,6 +179,12 @@ int32_t main(void) {
         Wdt_Feed();
         if (boot_step(&b, millis()) == BOOT_START_APP)
             start_app();
+        /* Recovery with dead noise sources: let the watchdog reset us and
+         * sample again, rather than wait for a power cycle. */
+        if (b.status.state == SH01B_STATE_FAILED && b.status.detail == SH01B_FAIL_ENTROPY &&
+            !(b.status.flags & SH01B_FLAG_APP_VALID) && boot_report_over(&b, millis()))
+            for (;;) {
+            }
         for (uint32_t since = millis(); millis() - since < boot_poll_ms(&b);)
             Wdt_Feed();
     }

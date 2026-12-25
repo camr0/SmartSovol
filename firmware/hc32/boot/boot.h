@@ -35,6 +35,8 @@ bool boot_locked(void);
 void boot_begin(boot_t *b, uint32_t now);
 /* One exchange with the bridge, then whatever the reply asks for. */
 boot_next_t boot_step(boot_t *b, uint32_t now);
+/* DONE/FAILED: the report window has passed. */
+bool boot_report_over(const boot_t *b, uint32_t now);
 uint32_t boot_poll_ms(const boot_t *b);
 
 /* ---- Supplied by the board (boot/main.c) or the host test ---- */

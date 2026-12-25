@@ -211,6 +211,8 @@ boot_next_t boot_step(boot_t *b, uint32_t now) {
     return BOOT_STAY;
 }
 
+bool boot_report_over(const boot_t *b, uint32_t now) { return expired(now, b->deadline); }
+
 uint32_t boot_poll_ms(const boot_t *b) {
     return b->status.state == SH01B_STATE_RECEIVING ? SH01B_POLL_DATA_MS : SH01B_POLL_IDLE_MS;
 }

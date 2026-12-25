@@ -34,12 +34,15 @@ Wire format and constants: `protocol/sh01_boot.h`.
   Only signatures would close that; there is no room reserved for them.
 - The code comes from noise, as the part has no random-number generator: the
   core clock cycles across ticks of the watchdog counter, which runs on its own
-  ~10 kHz RC oscillator, plus plate-ADC readings when they succeed. The grace
-  checks that the watchdog timing varies (at least 8 of the 16 possible low
-  nibbles); otherwise the bootloader shows `Ent`, issues no code and reports
-  FAILED/`SH01B_FAIL_ENTROPY` until the next reset. The session on the bus and
-  the codes hash the pool differently, so the session says nothing about a
-  code. How much entropy this yields was not measured.
+  ~10 kHz RC oscillator, plus plate-ADC readings when they succeed, folded into
+  a pool during the 2.5 s grace and stirred again at every bus exchange. The
+  grace only checks that a source is alive (the watchdog timing or the ADC
+  varies at all); if neither does, the bootloader shows `Ent`, issues no code
+  and reports FAILED/`SH01B_FAIL_ENTROPY`. With a valid app it then starts the
+  app; in recovery it lets the watchdog reset it and samples again. The
+  session and the codes hash the pool differently; a session still reveals up
+  to 16 bits of pool state, so codes rely on the rest of the pool plus fresh
+  samples. How much entropy this yields was not measured.
 - CRC-32 and CRC-16 detect transfer errors only. They are not security.
 
 ## Lockout

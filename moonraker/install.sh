@@ -28,18 +28,11 @@ if exclude=$(git -C "$moonraker" rev-parse --git-path info/exclude 2>/dev/null);
         echo moonraker/components/smartsovol.py >>"$exclude"
 fi
 
-origin=$(git -C "$repo" remote get-url origin 2>/dev/null) ||
-    origin=https://github.com/OWNER/SmartSovol.git
+echo "Linked $link"
 
-cat <<EOF
-Linked $link
-
-For updates from Mainsail, add this to moonraker.conf, then restart Moonraker:
-
-[update_manager smartsovol]
-type: git_repo
-path: $repo
-origin: $origin
-primary_branch: main
-managed_services: moonraker
-EOF
+# klipper/moonraker-smartsovol.conf enables updates from Mainsail for a clone
+# at ~/SmartSovol.
+if [ "$repo" != "$HOME/SmartSovol" ]; then
+    echo "This clone is at $repo, not ~/SmartSovol: in moonraker-smartsovol.conf,"
+    echo "set the [update_manager smartsovol] path to $repo."
+fi

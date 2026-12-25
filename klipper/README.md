@@ -10,18 +10,18 @@ No MQTT broker and no Home Assistant needed. Moonraker talks to the bridge's `we
 - **Power toggle**: `[power sovol_dryer]` in Mainsail's power menu. It works without the component.
 - **Readings**: `DRY_STATUS` prints them. The bridge's own web page shows them live.
 
-The bridge's `web_server` must use **basic** auth (`auth: type: basic`). Moonraker's HTTP client does not do Digest.
+The bridge's `web_server` must use **basic** auth (`auth: type: basic`). Moonraker's HTTP client does not do Digest. The prebuilt bridge image has no `web_server`, so Klipper needs a bridge you build yourself ([../esphome/README.md](../esphome/README.md)).
 
 ## 1. Component
 
 On the Pi:
 
 ```sh
-git clone <this repository> ~/SmartSovol
+git clone https://github.com/camr0/SmartSovol.git ~/SmartSovol
 ~/SmartSovol/moonraker/install.sh
 ```
 
-Set `MOONRAKER_PATH` if Moonraker is not in `~/moonraker`. The script links the component into Moonraker and prints an `[update_manager smartsovol]` section for updates from Mainsail.
+Set `MOONRAKER_PATH` if Moonraker is not in `~/moonraker`. The script links the component into Moonraker.
 
 ## 2. Moonraker
 
@@ -34,6 +34,8 @@ password: <web_server password>
 ```
 
 If the Pi can't resolve `smartsovol.local`, replace it with the bridge's IP everywhere in the snippet.
+
+The snippet also turns on updates from Mainsail (`[update_manager smartsovol]`). They follow the tagged releases. If you cloned somewhere other than `~/SmartSovol`, change its `path`.
 
 ## 3. Klipper
 

@@ -14,7 +14,9 @@
 //  * i2c_slave.c, i2c_new_slave_device(): turns SCL stretching ON. On a master
 //    read the ISR then holds SCL until the application calls i2c_slave_write().
 //    We turn it off, so the ESP32 never holds SCL and a read never waits for
-//    software.
+//    software. The address is live in between, so we raise our priority to keep
+//    other tasks out. The scheduler can't be suspended instead: the driver takes
+//    a lock that may block.
 //  * Same file, i2c_slave_isr_handler(): the receive callback runs in the ISR at
 //    the STOP of a master write, with the whole frame. With the RX watermark at
 //    its default of half the FIFO, a late ISR can see watermark and STOP at once
@@ -36,6 +38,7 @@
 
 #include "driver/gpio.h"
 #include "esp_rom_sys.h"
+#include "freertos/task.h"
 #include "hal/i2c_ll.h"
 
 #include "esphome/core/hal.h"
@@ -82,15 +85,20 @@ bool DryerBus::begin(int sda, int scl) {
     config.slave_addr = SH01R_I2C_ADDR;
     config.addr_bit_len = I2C_ADDR_BIT_LEN_7;
     config.flags.enable_internal_pullup = 0;
-    if (i2c_new_slave_device(&config, &dev_) != ESP_OK)
-        return false;
-
+    const UBaseType_t priority = uxTaskPriorityGet(nullptr);
+    vTaskPrioritySet(nullptr, configMAX_PRIORITIES - 1);
+    const bool created = i2c_new_slave_device(&config, &dev_) == ESP_OK;
+    if (created) {
 #if !CONFIG_IDF_TARGET_ESP32  // the classic ESP32 has no slave clock stretching
-    i2c_ll_slave_enable_scl_stretch(hw(), false);
-    i2c_ll_slave_clear_stretch(hw());
+        i2c_ll_slave_enable_scl_stretch(hw(), false);
+        i2c_ll_slave_clear_stretch(hw());
 #endif
-    i2c_ll_set_rxfifo_full_thr(hw(), I2C_LL_GET(FIFO_LEN) - 1);
-    i2c_ll_update(hw());
+        i2c_ll_set_rxfifo_full_thr(hw(), I2C_LL_GET(FIFO_LEN) - 1);
+        i2c_ll_update(hw());
+    }
+    vTaskPrioritySet(nullptr, priority);
+    if (!created)
+        return false;
 
     i2c_slave_event_callbacks_t callbacks{};
     callbacks.on_receive = DryerBus::onReceive;

@@ -130,6 +130,15 @@ bool DryerUpdate::receive(const uint8_t *data, size_t len, uint32_t now) {
     }
     if (phase_ != UpdatePhase::Failed)
         failure_ = UpdateFailure::None;
+
+    // The dryer reads the reply loaded now at its next exchange, after acting
+    // on the one loaded before, which it read right after writing this status.
+    // If that one carries the chunk this status asks for, the next status will
+    // ask for the chunk after it, so load that: a chunk on every exchange
+    // instead of every other one.
+    const bool ahead = dataLoaded_ && dataOffset_ == s.want_offset;
+    dataOffset_ = static_cast<uint16_t>(ahead ? s.want_offset + SH01B_CHUNK : s.want_offset);
+    dataLoaded_ = s.state == SH01B_STATE_RECEIVING && image_.data != nullptr && !(abort_ && abortSession_ == s.session);
     return true;
 }
 
@@ -190,7 +199,7 @@ void DryerUpdate::replyFrame(uint8_t out[SH01B_REPLY_LEN]) const {
         r.image_minor = image_.minor;
     } else if (status_.state == SH01B_STATE_RECEIVING && image_.data != nullptr) {
         r.type = SH01B_REPLY_DATA;
-        r.offset = status_.want_offset;
+        r.offset = dataOffset_;
         for (uint32_t i = 0; i < SH01B_CHUNK; ++i) {
             const uint32_t at = static_cast<uint32_t>(r.offset) + i;
             r.data[i] = at < image_.len ? image_.data[at] : 0xFF;

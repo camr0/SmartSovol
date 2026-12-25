@@ -226,10 +226,13 @@ static void test_happy_path_flashes_the_image() {
     TEST_ASSERT_EQUAL_UINT32(0, misses);
     TEST_ASSERT_EQUAL_STRING("done, now 1.1", rig.text());
 
+    // With the one-exchange lag the bridge loads the chunk the bootloader
+    // will ask for next, so nearly every exchange delivers one.
     char perChunk[64];
     snprintf(perChunk, sizeof perChunk, "%u exchanges while receiving %u chunks", rig.receivingExchanges,
              kChunks);
     TEST_MESSAGE(perChunk);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT(kChunks + 2, rig.receivingExchanges);
 
     // The app starts: commands are allowed again, and the result stays.
     rig.appStatus();

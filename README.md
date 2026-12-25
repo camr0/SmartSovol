@@ -144,9 +144,9 @@ configs), the Moonraker component and the tools
 
 Once, by the repository owner:
 
-1. **Signing key.** Create it with `openssl genrsa -out ota-signing-key.pem 3072`
-   and keep an offline backup: without it, every prebuilt bridge needs a USB
-   reflash.
+1. **Signing key.** Create it outside the checkout, with
+   `openssl genrsa -out ~/smartsovol-ota-signing-key.pem 3072`, and keep an
+   offline backup: without it, every prebuilt bridge needs a USB reflash.
 2. **`release` environment.** In *Settings → Environments*, create `release`.
    Under *Deployment branches and tags*, choose *Selected branches and tags*
    and add the tag rule `v*`. Add the key there as the environment secret
@@ -158,8 +158,10 @@ Once, by the repository owner:
    branch. Add the tag rule `v*` to it as well, or the deploy fails. The
    release workflow checks this and says so. Pages needs the repository to be
    public on the free plan.
-4. Optional: a tag ruleset so only you can create `v*` tags. Anyone who can
-   push such a tag can run a build with the key.
+4. **Tag ruleset.** In *Settings → Rules → Rulesets*, add a tag ruleset for
+   `v*` that restricts creations, updates and deletions to you. Anyone who
+   can push such a tag runs a build that reads the key. Do this before anyone
+   else gets write access.
 
 To release, set `smartsovol_version` in `esphome/packages/smartsovol.yaml`,
 add its `CHANGELOG.md` entry, run `python3 tools/release/release.py check`,

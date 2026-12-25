@@ -11,6 +11,8 @@ uint32_t hal_millis(void);
 uint32_t hal_boot_entropy(void);
 void hal_delay_us(uint32_t us);
 void hal_heater(bool on);
+/* Heater and fan off, update request in the mailbox, reset. Does not return. */
+void hal_enter_bootloader(void);
 void hal_fan_percent(uint8_t percent);
 void hal_click(void);
 void hal_error_signal(void);

@@ -44,6 +44,11 @@ sh01r_result_t controller_remote(const sh01r_cmd_t *cmd, uint32_t t) {
     CHECK(false); /* nothing valid is ever read here */
     return SH01R_RES_BAD_OP;
 }
+const controller_state_t *controller_get(void) {
+    CHECK(false); /* only asked after an ENTER_UPDATE ack */
+    return NULL;
+}
+void hal_enter_bootloader(void) { CHECK(false); }
 static uint8_t crc(const uint8_t *p) { return sh01r_crc8(p, 2u); }
 bool bus_write(uint8_t address, const uint8_t *data, size_t length) {
     (void)length;

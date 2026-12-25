@@ -30,6 +30,8 @@ static uint16_t adc_value;
 static sensor_sample_t sample;
 static uint8_t command_frame[SH01R_CMD_LEN];
 static sh01r_status_t seen;
+static uint8_t sent_seq;
+static unsigned reboots;
 
 uint32_t hal_millis(void) { return now; }
 uint32_t hal_boot_entropy(void) { return ++boots; }
@@ -48,6 +50,11 @@ bool flash_hal_erase(uint32_t address) {
     return true;
 }
 void hal_heater(bool on) { heater = on; }
+void hal_enter_bootloader(void) {
+    /* Only once the ESP32 has been sent the OK for this very command. */
+    CHECK(seen.ack_seq == sent_seq && seen.ack_result == SH01R_RES_OK);
+    ++reboots;
+}
 void hal_fan_percent(uint8_t percent) { fan_percent = percent; }
 void hal_click(void) {}
 void hal_error_signal(void) {}
@@ -102,6 +109,7 @@ static void exchange(void) {
 static sh01r_result_t send(uint8_t seq, uint8_t op, uint8_t temp, uint16_t minutes, uint8_t fan) {
     const sh01r_cmd_t cmd = {seq, op, temp, minutes, fan, seen.boot_id};
     sh01r_cmd_pack(&cmd, command_frame);
+    sent_seq = seq;
     exchange(); /* executes */
     exchange(); /* reports; the same seq must not run again */
     CHECK(seen.ack_seq == seq);
@@ -218,11 +226,16 @@ int main(void) {
         {DRYING, SH01R_OP_SET_REMAINING, 0u, 5760u, 0u, SH01R_RES_OK, SH01R_STATE_DRYING, 50u, 60u, 5760u, 5760u},
         {DRYING, SH01R_OP_SET_REMAINING, 0u, 0u, 0u, SH01R_RES_BAD_RANGE, SH01R_STATE_DRYING, RUN},
         {DRYING, SH01R_OP_SET_REMAINING, 0u, 5761u, 0u, SH01R_RES_BAD_RANGE, SH01R_STATE_DRYING, RUN},
-        {DRYING, 6u, 50u, 60u, 50u, SH01R_RES_BAD_OP, SH01R_STATE_DRYING, RUN},
+        {DRYING, 7u, 50u, 60u, 50u, SH01R_RES_BAD_OP, SH01R_STATE_DRYING, RUN},
+        {DRYING, SH01R_OP_ENTER_UPDATE, 0u, 0u, 0u, SH01R_RES_BAD_STATE, SH01R_STATE_DRYING, RUN},
+        {STANDBY, SH01R_OP_ENTER_UPDATE, 0u, 0u, 0u, SH01R_RES_OK, IDLE(SH01R_STATE_STANDBY)},
+        {OFF, SH01R_OP_ENTER_UPDATE, 0u, 0u, 0u, SH01R_RES_OK, IDLE(SH01R_STATE_OFF)},
+        {FAULTED, SH01R_OP_ENTER_UPDATE, 0u, 0u, 0u, SH01R_RES_OK, SH01R_STATE_FAULT, RUN},
     };
     for (row = 0u; row < sizeof rows / sizeof rows[0]; ++row) {
         prepare(rows[row].setup);
         uint32_t writes = flash_writes;
+        reboots = 0u;
         CHECK(send(1u, rows[row].op, rows[row].temp, rows[row].minutes, rows[row].fan) ==
               rows[row].result);
         /* Edits leave persistence to the periodic checkpoint. */
@@ -234,6 +247,7 @@ int main(void) {
         CHECK(heater == (rows[row].state == SH01R_STATE_DRYING));
         CHECK(light == (rows[row].state != SH01R_STATE_OFF));
         CHECK(seen.fw_major == 1u && seen.fw_minor == 1u && seen.profile == 0xFFu);
+        CHECK(reboots == (rows[row].op == SH01R_OP_ENTER_UPDATE && rows[row].result == SH01R_RES_OK));
     }
 
     /* A new seq is required; NOP and damaged frames do nothing. */

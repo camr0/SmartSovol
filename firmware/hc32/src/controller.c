@@ -543,6 +543,9 @@ sh01r_result_t controller_remote(const sh01r_cmd_t *cmd, uint32_t now) {
         break;
     case SH01R_OP_STOP:
         return remote_stop(now);
+    case SH01R_OP_ENTER_UPDATE:
+        /* remote.c reboots into the bootloader once this ack has gone out. */
+        return state.mode == MODE_DRY ? SH01R_RES_BAD_STATE : SH01R_RES_OK;
     case SH01R_OP_SET_TEMP:
         target = cmd->temp_c;
         valid = remote_temp(target);

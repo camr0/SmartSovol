@@ -4,6 +4,7 @@
 #include "bt.h"
 #include "ddl.h"
 #include "gpio.h"
+#include "sh01_boot.h"
 #include "sysctrl.h"
 static volatile uint32_t ms;
 static uint32_t reload;
@@ -63,6 +64,15 @@ static bool pin_cfg(en_gpio_port_t port, en_gpio_pin_t pin, bool input, bool lev
 }
 void hal_heater(bool on) { write_pin(GpioPort0, GpioPin3, on); }
 void hal_fan_drive(bool on) { write_pin(GpioPort3, GpioPin1, on); }
+void hal_enter_bootloader(void) {
+    volatile uint32_t *mailbox = (volatile uint32_t *)SH01B_MAILBOX_ADDR;
+    __disable_irq();
+    hal_heater(false);
+    hal_fan_drive(false);
+    mailbox[0] = SH01B_MAILBOX_MAGIC;
+    mailbox[1] = ~SH01B_MAILBOX_MAGIC;
+    NVIC_SystemReset();
+}
 void hal_tone_drive(uint16_t hz) {
     if (tone_ready)
         Bt_Stop(TIM1);

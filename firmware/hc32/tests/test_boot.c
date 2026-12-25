@@ -61,19 +61,27 @@ void boot_port_busy(void) {}
 /* ---- Fake display and person ---- */
 static uint8_t shown[SH01B_CODE_LEN];
 static uint32_t shown_at;
-static bool typed, done_shown, failed_shown;
+static unsigned codes_shown;
+static bool typed, done_shown, failed_shown, lock_shown;
 void boot_port_show_code(const uint8_t code[SH01B_CODE_LEN]) {
     for (unsigned i = 0u; i < SH01B_CODE_LEN; ++i)
         CHECK(code[i] >= '0' && code[i] <= '9');
     memcpy(shown, code, SH01B_CODE_LEN);
     shown_at = now;
     typed = false;
+    ++codes_shown;
 }
 void boot_port_show_progress(uint8_t percent) { CHECK(percent < 100u); }
-void boot_port_show_result(bool done) {
-    done_shown |= done;
-    failed_shown |= !done;
+void boot_port_show_result(sh01b_fail_t fail) {
+    done_shown |= fail == SH01B_FAIL_NONE;
+    failed_shown |= fail != SH01B_FAIL_NONE;
+    lock_shown |= fail == SH01B_FAIL_CODE;
 }
+
+/* ---- Fake mailbox: the lockout survives soft resets (this whole test) ---- */
+static bool locked;
+bool boot_port_locked(void) { return locked; }
+void boot_port_lock(void) { locked = true; }
 
 /* ---- Fake bridge ---- */
 typedef struct {
@@ -93,6 +101,7 @@ typedef struct {
     boot_next_t outcome; /* BOOT_STAY: still in recovery when the test gives up */
     uint8_t fail;        /* sh01b_fail_t of the FAILED report, 0 when DONE */
     bool new_app;
+    bool locked;         /* locked out before this boot (sets no expectation) */
 } scenario_t;
 
 static const scenario_t *sc;
@@ -124,7 +133,7 @@ bool boot_port_exchange(const uint8_t out[SH01B_STATUS_LEN], uint8_t in[SH01B_RE
     sh01b_status_t s;
     sh01b_reply_t r = {0};
     CHECK(sh01b_status_unpack(out, &s));
-    CHECK(s.session && s.boot_major == 1u && s.boot_minor == 0u);
+    CHECK(s.session && s.boot_major == 1u && s.boot_minor == 1u);
     CHECK(((s.flags & SH01B_FLAG_APP_VALID) != 0u) == boot_app_valid());
     recovered |= s.state == SH01B_STATE_WAIT_CODE && fail_seen;
     r.session_echo = sc->bad_session ? (uint16_t)(s.session ^ 1u) : s.session;
@@ -192,8 +201,9 @@ static void reset_world(const scenario_t *s, uint32_t seed) {
         install(old_image, sizeof old_image);
     make_image(image, sizeof image, !s->foreign);
     memcpy(untouchable, flash, sizeof flash);
-    have_code = typed = done_shown = failed_shown = done_seen = recovered = power_cut = false;
-    wrong_typed = data_sent = 0u;
+    have_code = typed = done_shown = failed_shown = lock_shown = done_seen = recovered = power_cut = false;
+    locked = s->locked;
+    wrong_typed = data_sent = codes_shown = 0u;
     min_tries = SH01B_CODE_TRIES;
     fail_seen = 0u;
     flash_ops = 0u;
@@ -220,22 +230,24 @@ static void check_untouched_outside(void) {
 static void scenarios(void) {
     static const scenario_t rows[] = {
         /* name, installed, wrong, type_ms, repeat, bad_session, reorder, abort, len, crc_xor,
-           foreign, stop_after, outcome, fail, new_app */
-        {"happy path", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, 0, true},
-        {"largest image", true, 0, 5000, 0, 0, 0, 0, SH01B_APP_MAX, 0, 0, 0, BOOT_START_APP, 0, true},
-        {"recovery install", false, 0, 5000, 0, 0, 0, 0, 4096, 0, 0, 0, BOOT_START_APP, 0, true},
-        {"wrong then right", true, 2, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, 0, true},
-        {"bridge repeats wrong code", true, 1, 5000, 1, 0, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, 0, true},
-        {"out of tries", true, 3, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_CODE, false},
-        {"out of tries, no app", false, 99, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, BOOT_STAY, SH01B_FAIL_CODE, false},
-        {"typed too fast", true, 0, 100, 0, 0, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_TIMEOUT, false},
-        {"stale session ignored", true, 0, 5000, 0, 1, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_TIMEOUT, false},
-        {"abort", true, 0, 5000, 0, 0, 0, 1, 1001, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_ABORTED, false},
-        {"out of order chunks", true, 0, 5000, 0, 0, 1, 0, 1001, 0, 0, 0, BOOT_START_APP, 0, true},
-        {"too long", true, 0, 5000, 0, 0, 0, 0, SH01B_APP_MAX + 1u, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_HEADER, false},
-        {"crc mismatch", true, 0, 5000, 0, 0, 0, 0, 1001, 1, 0, 0, BOOT_STAY, SH01B_FAIL_CRC, false},
-        {"not a SmartSovol app", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 1, 0, BOOT_STAY, SH01B_FAIL_HEADER, false},
-        {"bridge goes quiet", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 20, BOOT_STAY, SH01B_FAIL_TIMEOUT, false},
+           foreign, stop_after, outcome, fail, new_app, locked */
+        {"happy path", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, 0, true, false},
+        {"largest image", true, 0, 5000, 0, 0, 0, 0, SH01B_APP_MAX, 0, 0, 0, BOOT_START_APP, 0, true, false},
+        {"recovery install", false, 0, 5000, 0, 0, 0, 0, 4096, 0, 0, 0, BOOT_START_APP, 0, true, false},
+        {"wrong then right", true, 2, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, 0, true, false},
+        {"bridge repeats wrong code", true, 1, 5000, 1, 0, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, 0, true, false},
+        {"out of tries", true, 3, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_CODE, false, false},
+        {"out of tries, no app", false, 99, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, BOOT_STAY, SH01B_FAIL_CODE, false, false},
+        {"typed too fast", true, 0, 100, 0, 0, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_TIMEOUT, false, false},
+        {"stale session ignored", true, 0, 5000, 0, 1, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_TIMEOUT, false, false},
+        {"abort", true, 0, 5000, 0, 0, 0, 1, 1001, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_ABORTED, false, false},
+        {"out of order chunks", true, 0, 5000, 0, 0, 1, 0, 1001, 0, 0, 0, BOOT_START_APP, 0, true, false},
+        {"too long", true, 0, 5000, 0, 0, 0, 0, SH01B_APP_MAX + 1u, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_HEADER, false, false},
+        {"crc mismatch", true, 0, 5000, 0, 0, 0, 0, 1001, 1, 0, 0, BOOT_STAY, SH01B_FAIL_CRC, false, false},
+        {"not a SmartSovol app", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 1, 0, BOOT_STAY, SH01B_FAIL_HEADER, false, false},
+        {"bridge goes quiet", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 20, BOOT_STAY, SH01B_FAIL_TIMEOUT, false, false},
+        {"locked, app runs on", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_CODE, false, true},
+        {"locked, no app", false, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, BOOT_STAY, SH01B_FAIL_CODE, false, true},
     };
     for (unsigned i = 0u; i < sizeof rows / sizeof rows[0]; ++i) {
         const scenario_t *s = &rows[i];
@@ -243,6 +255,10 @@ static void scenarios(void) {
         CHECK(run() == s->outcome);
         check_untouched_outside();
         CHECK(fail_seen == s->fail && failed_shown == (s->fail != 0u));
+        /* Out of tries locks out; only a power cycle (not modelled) unlocks. */
+        CHECK(locked == (s->fail == SH01B_FAIL_CODE) && lock_shown == locked);
+        if (s->locked)
+            CHECK(codes_shown == 0u);
         CHECK(done_seen == s->new_app && done_shown == s->new_app);
         CHECK(min_tries == (s->wrong >= SH01B_CODE_TRIES ? 1u : SH01B_CODE_TRIES - s->wrong));
         if (s->new_app) {
@@ -252,8 +268,8 @@ static void scenarios(void) {
             /* Refused before the record was touched: the old app runs on. */
             CHECK(memcmp(flash, untouchable, FLASH_BYTES) == 0);
         } else {
-            /* Recovery: a new code, all tries, no app. */
-            CHECK(!boot_app_valid() && recovered);
+            /* Recovery: a new code, all tries, no app. Locked out: no code. */
+            CHECK(!boot_app_valid() && recovered == !locked);
         }
     }
 }
@@ -263,7 +279,7 @@ static void scenarios(void) {
  * stays in update mode. */
 static void power_cuts(void) {
     static const scenario_t update = {"power cut", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0,
-                                      BOOT_START_APP, 0, true};
+                                      BOOT_START_APP, 0, true, false};
     reset_world(&update, 99u);
     CHECK(run() == BOOT_START_APP);
     const uint32_t total = flash_ops;

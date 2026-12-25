@@ -71,7 +71,16 @@ bool boot_port_exchange(const uint8_t status[SH01B_STATUS_LEN], uint8_t reply[SH
 
 void boot_port_show_code(const uint8_t code[SH01B_CODE_LEN]) { lcd_digits(code); }
 void boot_port_show_progress(uint8_t percent) { lcd_letter_percent('U', percent); }
-void boot_port_show_result(bool done) { lcd_text(done ? "donE" : "FAIL"); }
+void boot_port_show_result(sh01b_fail_t fail) {
+    lcd_text(fail == SH01B_FAIL_NONE ? "donE" : fail == SH01B_FAIL_CODE ? "LoC" : "FAIL");
+}
+
+static volatile uint32_t *const mailbox = (volatile uint32_t *)SH01B_MAILBOX_ADDR;
+bool boot_port_locked(void) { return mailbox[0] == SH01B_LOCK_MAGIC && mailbox[1] == ~SH01B_LOCK_MAGIC; }
+void boot_port_lock(void) {
+    mailbox[0] = SH01B_LOCK_MAGIC;
+    mailbox[1] = ~SH01B_LOCK_MAGIC;
+}
 
 /* As after a reset, but with heater and fan pins already driven off. */
 __attribute__((noreturn)) static void start_app(void) {
@@ -85,11 +94,12 @@ __attribute__((noreturn)) static void start_app(void) {
     __builtin_unreachable();
 }
 
+/* Clears a request, and nothing else: a lockout stays until a power cycle. */
 static bool update_requested(void) {
-    volatile uint32_t *mailbox = (volatile uint32_t *)SH01B_MAILBOX_ADDR;
-    bool requested = mailbox[0] == SH01B_MAILBOX_MAGIC && mailbox[1] == ~SH01B_MAILBOX_MAGIC;
+    if (mailbox[0] != SH01B_MAILBOX_MAGIC || mailbox[1] != ~SH01B_MAILBOX_MAGIC)
+        return false;
     mailbox[0] = mailbox[1] = 0u;
-    return requested;
+    return true;
 }
 
 int32_t main(void) {
@@ -105,7 +115,8 @@ int32_t main(void) {
     SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_ENABLE_Msk; /* no interrupt */
     last_tick = SysTick->VAL;
 
-    if (!update_requested() && boot_app_valid())
+    /* A lockout beats a request (the app makes none while locked). */
+    if ((boot_port_locked() || !update_requested()) && boot_app_valid())
         start_app();
 
     while (millis() < GRACE_MS) {

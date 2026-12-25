@@ -74,7 +74,8 @@ typedef enum {
     SH01R_RES_BAD_RANGE = 2, /* value outside what the firmware supports */
     SH01R_RES_BAD_STATE = 3, /* not allowed in the current state */
     SH01R_RES_BAD_OP    = 4,
-    SH01R_RES_FAULT     = 5  /* refused: a fault inhibits heating */
+    SH01R_RES_FAULT     = 5, /* refused: a fault inhibits heating */
+    SH01R_RES_LOCKED    = 6  /* ENTER_UPDATE refused: too many wrong codes since power-up */
 } sh01r_result_t;
 
 typedef struct {

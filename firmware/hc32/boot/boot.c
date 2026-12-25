@@ -62,15 +62,18 @@ static void wait_for_code(boot_t *b, uint32_t now) {
     new_code(b, now);
 }
 
-/* DONE or FAILED, judged on what Flash now holds. */
+/* DONE or FAILED, judged on what Flash now holds. Out of tries locks updates
+ * out until a power cycle. */
 static void finish(boot_t *b, uint32_t now, sh01b_fail_t fail) {
     b->status.flags = boot_app_valid() ? SH01B_FLAG_APP_VALID : 0u;
     if (fail == SH01B_FAIL_NONE && !b->status.flags)
         fail = SH01B_FAIL_FLASH;
+    if (fail == SH01B_FAIL_CODE)
+        boot_port_lock();
     b->status.state = fail == SH01B_FAIL_NONE ? SH01B_STATE_DONE : SH01B_STATE_FAILED;
     b->status.detail = (uint8_t)fail;
     b->deadline = now + SH01_BOOT_REPORT_MS;
-    boot_port_show_result(fail == SH01B_FAIL_NONE);
+    boot_port_show_result(fail);
 }
 
 void boot_begin(boot_t *b, uint32_t now) {
@@ -80,7 +83,10 @@ void boot_begin(boot_t *b, uint32_t now) {
     b->status.boot_major = SH01_BOOT_MAJOR;
     b->status.boot_minor = SH01_BOOT_MINOR;
     b->status.flags = boot_app_valid() ? SH01B_FLAG_APP_VALID : 0u;
-    wait_for_code(b, now);
+    if (boot_port_locked())
+        finish(b, now, SH01B_FAIL_CODE);
+    else
+        wait_for_code(b, now);
 }
 
 /* Right code: the record goes first, so from here on no app is valid until
@@ -187,7 +193,10 @@ boot_next_t boot_step(boot_t *b, uint32_t now) {
             break;
         if (b->status.flags & SH01B_FLAG_APP_VALID)
             return BOOT_START_APP;
-        wait_for_code(b, now); /* recovery: nothing else to start */
+        /* Recovery: nothing else to start. Locked out: no code until a power
+         * cycle, FAILED/CODE reported meanwhile. */
+        if (b->status.detail != SH01B_FAIL_CODE)
+            wait_for_code(b, now);
         break;
     }
     return BOOT_STAY;

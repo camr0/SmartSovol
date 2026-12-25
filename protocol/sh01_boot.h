@@ -37,10 +37,18 @@ typedef struct {
  * only if all four words are right and the CRC-32 over the image matches. */
 #define SH01B_RECORD_MAGIC   0x50415353u /* "SSAP" */
 
-/* Update request mailbox: the app writes both words, then resets. The
- * bootloader clears them on entry. Last 8 bytes of RAM, outside every stack. */
+/* Mailbox: last 8 bytes of RAM, outside every stack and .bss. Word 0 holds a
+ * magic, word 1 its complement, so RAM garbage after power-up reads as empty.
+ * Update request: the app writes SH01B_MAILBOX_MAGIC, then resets; the
+ * bootloader clears it on entry.
+ * Lockout: after SH01B_CODE_TRIES wrong codes the bootloader writes
+ * SH01B_LOCK_MAGIC. RAM keeps it through resets, not through a power cycle.
+ * While it is there the app refuses ENTER_UPDATE (SH01R_RES_LOCKED) and the
+ * bootloader shows no codes. It takes the words an update request would use,
+ * so the two never coexist; nothing but a power cycle clears it. */
 #define SH01B_MAILBOX_ADDR   0x20000FF8u
 #define SH01B_MAILBOX_MAGIC  0x54445055u /* "UPDT" */
+#define SH01B_LOCK_MAGIC     0x4B434F4Cu /* "LOCK" */
 
 /* ---- Timing ---- */
 #define SH01B_POLL_IDLE_MS   20u    /* between exchanges while waiting for a code */
@@ -62,7 +70,7 @@ typedef enum {
 
 typedef enum {
     SH01B_FAIL_NONE     = 0,
-    SH01B_FAIL_CODE     = 1, /* out of tries */
+    SH01B_FAIL_CODE     = 1, /* out of tries; locked until a power cycle */
     SH01B_FAIL_TIMEOUT  = 2, /* no code, or no data progress, in time */
     SH01B_FAIL_HEADER   = 3, /* image length/version unacceptable */
     SH01B_FAIL_FLASH    = 4, /* erase/program/readback error */

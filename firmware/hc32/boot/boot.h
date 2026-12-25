@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 #define SH01_BOOT_MAJOR 1u
-#define SH01_BOOT_MINOR 0u
+#define SH01_BOOT_MINOR 1u
 /* A code must be on the display this long before a guess counts: nobody reads
  * and types four digits faster, and it slows guessing by a compromised bridge. */
 #define SH01_BOOT_CODE_MIN_MS 3000u
@@ -42,7 +42,11 @@ bool boot_port_exchange(const uint8_t status[SH01B_STATUS_LEN], uint8_t reply[SH
 uint32_t boot_port_random(void);
 void boot_port_show_code(const uint8_t code[SH01B_CODE_LEN]);
 void boot_port_show_progress(uint8_t percent);
-void boot_port_show_result(bool done);
+/* NONE: done. SH01B_FAIL_CODE: locked out. Anything else: failed. */
+void boot_port_show_result(sh01b_fail_t fail);
+/* The lockout in the mailbox (sh01_boot.h): read, and set. */
+bool boot_port_locked(void);
+void boot_port_lock(void);
 /* Called during long Flash loops (watchdog). */
 void boot_port_busy(void);
 #endif

@@ -73,6 +73,10 @@ void hal_enter_bootloader(void) {
     mailbox[1] = ~SH01B_MAILBOX_MAGIC;
     NVIC_SystemReset();
 }
+bool hal_update_locked(void) {
+    const volatile uint32_t *mailbox = (const volatile uint32_t *)SH01B_MAILBOX_ADDR;
+    return mailbox[0] == SH01B_LOCK_MAGIC && mailbox[1] == ~SH01B_LOCK_MAGIC;
+}
 void hal_tone_drive(uint16_t hz) {
     if (tone_ready)
         Bt_Stop(TIM1);

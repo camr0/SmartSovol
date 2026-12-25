@@ -32,6 +32,7 @@ static uint8_t command_frame[SH01R_CMD_LEN];
 static sh01r_status_t seen;
 static uint8_t sent_seq;
 static unsigned reboots;
+static bool locked; /* the bootloader's lockout in the mailbox */
 
 uint32_t hal_millis(void) { return now; }
 uint32_t hal_boot_entropy(void) { return ++boots; }
@@ -55,6 +56,7 @@ void hal_enter_bootloader(void) {
     CHECK(seen.ack_seq == sent_seq && seen.ack_result == SH01R_RES_OK);
     ++reboots;
 }
+bool hal_update_locked(void) { return locked; }
 void hal_fan_percent(uint8_t percent) { fan_percent = percent; }
 void hal_click(void) {}
 void hal_error_signal(void) {}
@@ -126,10 +128,11 @@ static void reboot(void) {
     memset(command_frame, 0xFF, sizeof command_frame);
     exchange(); /* learns the new boot id */
 }
-typedef enum { OFF, STANDBY, DRYING, FAULTED, HOT, HOT_PLATE, NO_SENSOR } setup_t;
+typedef enum { OFF, STANDBY, DRYING, FAULTED, HOT, HOT_PLATE, NO_SENSOR, LOCKED } setup_t;
 static void prepare(setup_t setup) {
     memset(journal, 255, sizeof journal);
     healthy = true;
+    locked = setup == LOCKED;
     adc_value = 20480u;
     sample = (sensor_sample_t){.temperature_x10 = 270, .humidity_x10 = 450u};
     reboot();
@@ -231,6 +234,7 @@ int main(void) {
         {STANDBY, SH01R_OP_ENTER_UPDATE, 0u, 0u, 0u, SH01R_RES_OK, IDLE(SH01R_STATE_STANDBY)},
         {OFF, SH01R_OP_ENTER_UPDATE, 0u, 0u, 0u, SH01R_RES_OK, IDLE(SH01R_STATE_OFF)},
         {FAULTED, SH01R_OP_ENTER_UPDATE, 0u, 0u, 0u, SH01R_RES_OK, SH01R_STATE_FAULT, RUN},
+        {LOCKED, SH01R_OP_ENTER_UPDATE, 0u, 0u, 0u, SH01R_RES_LOCKED, IDLE(SH01R_STATE_STANDBY)},
     };
     for (row = 0u; row < sizeof rows / sizeof rows[0]; ++row) {
         prepare(rows[row].setup);

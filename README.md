@@ -183,10 +183,13 @@ re-run its workflow.
 
 ## License
 
-There is no license for SmartSovol's own code yet: no top-level `LICENSE`
-file. Parts carry their own licenses:
+SmartSovol is licensed under the GNU General Public License v3.0
+([`LICENSE`](LICENSE)), except for these parts, which keep their own licenses:
 
-- `firmware/hc32/`: MIT, from Sovol_SH01mod (`firmware/hc32/LICENSE.txt`)
+- `firmware/hc32/`: MIT, from Sovol_SH01mod (`firmware/hc32/LICENSE.txt`).
+  It stays MIT because it links XHSC's driver library, whose terms the GPL
+  doesn't allow. `protocol/`, which the dryer firmware includes, is MIT too,
+  under the same terms.
 - `firmware/hc32/vendor/CMSIS_5/`: Apache 2.0
 - `firmware/hc32/vendor/HC32F005_DDL_Rev2.0.0/`: Xiaohua Semiconductor's
   driver library, under XHSC's own terms (see its file headers)

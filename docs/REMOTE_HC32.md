@@ -65,7 +65,9 @@ Results:
 | `FAULT` | latched fault, or off with a storage error |
 
 - `error_code`: the latched E-number if any, else the lowest active one (1–6), else 0.
-  **It can be non-zero while `DRYING`**: E6 means the cycle runs on the reserve AHT20.
+  **It can be non-zero while `DRYING`**: E6 means an external SHT4x seen since boot
+  stopped answering and the cycle runs on the onboard AHT20. Without an SHT4x (the
+  usual case, since the bridge takes the HUMID1 header) there is no E6.
 - Sensor flags, chamber and humidity come from the active source. With no valid
   source: no sensor flag and unknown values.
 - `ntc_adc_x10`: the last plate ADC mean ×10, unknown if the conversion failed.

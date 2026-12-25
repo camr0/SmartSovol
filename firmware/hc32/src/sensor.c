@@ -350,5 +350,7 @@ bool sensor_overheated(uint32_t now) {
 }
 bool sensor_primary_fault(uint32_t now) {
     select_source(now);
-    return source == SENSOR_AHT20 || sht_confirmed_failure;
+    /* E6 means a fitted SHT4x stopped answering. Without one (the ESP32 bridge
+     * takes the HUMID1 header) running on the AHT20 is normal, not a fault. */
+    return sht_identified && (source == SENSOR_AHT20 || sht_confirmed_failure);
 }

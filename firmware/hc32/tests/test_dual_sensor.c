@@ -140,7 +140,7 @@ int main(void) {
     reset(0u);
     sht_present = false;
     run(800u);
-    CHECK(sensor_ok(now) && sensor_source() == SENSOR_AHT20);
+    CHECK(sensor_ok(now) && sensor_source() == SENSOR_AHT20 && !sensor_primary_fault(now));
     reset(0u);
     sht_present = aht_present = false;
     run(800u);
@@ -173,7 +173,7 @@ int main(void) {
     run(800u);
     sht_present = false;
     run(3500u);
-    CHECK(sensor_ok(now) && sensor_source() == SENSOR_AHT20);
+    CHECK(sensor_ok(now) && sensor_source() == SENSOR_AHT20 && sensor_primary_fault(now));
     sht_present = true;
     present_address = 0x46u; /* Rediscover after repeated failures, without reboot. */
     run(3500u);

@@ -1,27 +1,30 @@
 name: ESPHome
 description: >-
-  The pinned ESPHome CLI, with its ESP-IDF tools cached, and a throwaway
-  esphome/secrets.yaml so smartsovol.yaml compiles.
+  The pinned ESPHome CLI (requirements.txt, hash-checked), with its ESP-IDF
+  tools cached, and a throwaway esphome/secrets.yaml so smartsovol.yaml
+  compiles.
 inputs:
   cache-key:
-    description: Extra cache key part, one per chip (its ESP-IDF tools differ)
+    description: >-
+      Extra cache key part, one per config and chip. Jobs that run at the same
+      time need different keys.
     required: true
 runs:
   using: composite
   steps:
-    - uses: actions/setup-python@v7
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: "3.13"
         cache: pip
-        cache-dependency-path: .github/actions/esphome/action.yml
+        cache-dependency-path: .github/actions/esphome/requirements.txt
     - name: Install ESPHome
       shell: bash
-      run: pip install esphome==2026.12.2
+      run: pip install --require-hashes -r .github/actions/esphome/requirements.txt
     - name: Cache ESP-IDF tools
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/esphome
-        key: esphome-2026.12.2-${{ runner.os }}-${{ inputs.cache-key }}
+        key: esphome-${{ hashFiles('.github/actions/esphome/requirements.txt') }}-${{ runner.os }}-${{ inputs.cache-key }}
     - name: Throwaway secrets
       shell: bash
       run: |

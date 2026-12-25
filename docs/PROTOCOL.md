@@ -13,7 +13,7 @@ Byte layouts and constants live in [`protocol/sh01_remote.h`](../protocol/sh01_r
 1. HC32 **writes** a 26-byte status frame to 0x2C.
 2. HC32 **reads** a 10-byte command frame from 0x2C.
 
-Both are plain transfers: no register address byte. When the HC32 addresses the ESP32 for a read, the ESP32 stretches SCL, loads the current command frame in its I2C interrupt and releases SCL (microseconds). It never holds SCL longer than about 1 ms; the HC32's per-bit stretch limit is about 1 ms. Loading the frame ahead of time was tried and fails on the C3: the frame arrives shifted.
+Both are plain transfers: no register address byte. When the HC32 addresses the ESP32 for a read, the ESP32 stretches SCL, loads the current command frame in its I2C interrupt and releases SCL (microseconds). If the interrupt is missed, the bridge's link task notices a stretch held for about 1 ms and frees it, but it only checks when it runs (every 10 ms or so), so a missed interrupt can outlast the HC32's wait and cost one exchange. The HC32 waits up to about 9 ms per clock edge (100 polls of about 90 µs). The HC32 clocks at about 9–17 kHz, its SCL high and low phases each at least 25 µs, well inside standard mode (estimated from the compiled code). Loading the frame ahead of time was tried and fails on the C3: the frame arrives shifted.
 
 ## Boot session
 

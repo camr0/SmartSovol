@@ -20,15 +20,11 @@ uint32_t hal_millis(void) { return ms; }
  * remote link's boot id (remote.c). No uninitialised RAM: avoids relying on
  * how this part treats never-written SRAM. */
 uint32_t hal_boot_entropy(void) { return SysTick->VAL; }
+/* Both images run on the 4 MHz reset clock and never switch it. Each pass is
+ * nop, subs, taken bne: 1 + 1 + 2 = 4 cycles on the Cortex-M0+, so 1 us. */
 void hal_delay_us(uint32_t us) {
-    uint32_t n = (SystemCoreClock + 999999u) / 1000000u;
-    if (!n)
-        n = 1u;
-    while (us--) {
-        uint32_t k;
-        for (k = 0u; k < n; ++k)
-            __NOP();
-    }
+    if (us)
+        __asm volatile("1: nop\n\tsub %0, #1\n\tbne 1b" : "+l"(us) : : "cc");
 }
 bool hal_clock_init(void) {
     uint32_t hz = Sysctrl_GetHClkFreq();

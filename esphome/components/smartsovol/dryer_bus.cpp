@@ -17,8 +17,10 @@
 //    always reads the current one. (Loading it ahead of time does not work
 //    on the C3: bytes left in the TX FIFO were found partly drained before
 //    the next read, shifting the frame.) The dryer's master waits up to about
-//    1 ms per clock edge. releaseStuckClock() ensures we never hold SCL longer,
-//    because the chamber sensors share the bus.
+//    9 ms per clock edge. releaseStuckClock() frees a stretch held for about
+//    1 ms, because the chamber sensors share the bus. It runs from the link
+//    task, so a missed ISR can still outlast the dryer's wait: that exchange
+//    fails and the next one recovers.
 //  * Same file, i2c_slave_isr_handler(): the receive callback runs in the ISR at
 //    the STOP of a master write, with the whole frame. With the RX watermark at
 //    its default of half the FIFO, a late ISR can see watermark and STOP at once

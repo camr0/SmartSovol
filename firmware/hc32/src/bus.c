@@ -8,6 +8,10 @@ void bus_stretch_budget(unsigned polls) {
     stretch_left = polls;
 }
 static void pause_bus(void) { hal_delay_us(10u); }
+/* With the read, one poll of a stretched SCL takes about 90 us: the limit of
+ * 100 polls is about 9 ms per edge, and the remote link's budget of 500
+ * (SH01_REMOTE_STRETCH_POLLS) about 45 ms per exchange. */
+#define STRETCH_POLL_US 80u
 static void data(bool high) {
     hal_sda_output(high);
     pause_bus();
@@ -27,7 +31,7 @@ static bool high(void) {
             stretch_left = 0u;
             break;
         }
-        pause_bus();
+        hal_delay_us(STRETCH_POLL_US);
     }
     error = BUS_SCL_LOW;
     return false;

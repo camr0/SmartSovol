@@ -270,7 +270,7 @@ The dryer needs the SmartSovol bootloader, installed once over USB
    approve an update.
 3. The power key (or up) cancels and the dryer returns to its old firmware.
    After 2 minutes without approval it goes back on its own.
-4. `flashing NN%` while the image is written (about two minutes; the update
+4. `flashing NN%` while the image is written (about 40 seconds, estimated; the update
    shows the same percentage), then `done, now <version>`, and the dryer starts
    the new firmware. The update then shows the new version as installed.
 

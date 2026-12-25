@@ -206,9 +206,11 @@ curl -u $A $H/text_sensor/Last%20command
 - The web server is plain HTTP with basic auth: the password can be read by
   anyone who can watch your network. **Don't expose the bridge to the internet.**
 - Browsers' cross-origin requests are refused.
-- The setup network is protected only by `ap_password`. Its Wi-Fi page has no
-  login. Firmware upload is available in the browser only while that network is
-  up, and needs the web login.
+- The setup network is protected only by `ap_password`, and its Wi-Fi page has no
+  login. While it is up, anyone with `ap_password` can change the Wi-Fi settings,
+  and anyone with `ap_password` and the web login can upload firmware from the
+  browser. It also comes up whenever the saved network can't be reached, so set
+  strong values for both.
 - The secrets and your Wi-Fi password are stored unencrypted on the ESP32. Don't
   share a built firmware file.
 

@@ -4,10 +4,12 @@
 #pragma once
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/button/button.h"
 #include "esphome/components/number/number.h"
 #include "esphome/components/select/select.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/switch/switch.h"
+#include "esphome/components/text/text.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
@@ -16,6 +18,7 @@
 #include "command_log.h"
 #include "dryer_bus.h"
 #include "dryer_link.h"
+#include "dryer_update.h"
 
 namespace esphome::smartsovol {
 
@@ -59,6 +62,22 @@ protected:
     ESPPreferenceObject pref_;
 };
 
+// "Update dryer firmware" and "Cancel dryer update".
+class UpdateButton : public button::Button, public Parented<SmartSovol> {
+public:
+    void set_cancel(bool cancel) { cancel_ = cancel; }
+
+protected:
+    void press_action() override;
+    bool cancel_{false};
+};
+
+// "Dryer update code": the code the dryer shows.
+class UpdateCodeText : public text::Text, public Parented<SmartSovol> {
+protected:
+    void control(const std::string &value) override;
+};
+
 class SmartSovol : public Component {
 public:
     void setup() override;
@@ -73,6 +92,14 @@ public:
 
     void set_drying(bool on);
     void set_live(uint8_t op, float value);
+    void start_update();
+    void cancel_update();
+    void submit_update_code(const std::string &code);
+
+    // Without an image (no dryer_firmware_file) the update entities don't exist.
+    void set_dryer_image(const uint8_t *data, uint16_t len, uint32_t crc, uint8_t major, uint8_t minor) {
+        this->update_.setImage({data, len, crc, major, minor});
+    }
 
     SUB_SWITCH(drying)
     SUB_NUMBER(target_temperature)
@@ -81,6 +108,8 @@ public:
     SUB_TEXT_SENSOR(state)
     SUB_TEXT_SENSOR(last_command)
     SUB_TEXT_SENSOR(dryer_firmware)
+    SUB_TEXT_SENSOR(dryer_update)
+    SUB_TEXT_SENSOR(bundled_dryer_firmware)
     SUB_SENSOR(chamber_temperature)
     SUB_SENSOR(humidity)
     SUB_SENSOR(total_time)
@@ -106,6 +135,7 @@ protected:
     DryerBus bus_;  // link task only
     Mutex mutex_;
     DryerLink link_;  // under mutex_
+    DryerUpdate update_;  // under mutex_
     CommandLog log_;  // main loop only
 };
 

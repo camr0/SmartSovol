@@ -13,8 +13,9 @@
 //    first, so we never attach to the middle of the dryer's sensor traffic.
 //  * i2c_slave.c, i2c_new_slave_device(): turns SCL stretching ON. When the
 //    dryer addresses us for a read, the slave holds SCL and the ISR calls
-//    on_request. We load the command there and release SCL, so the dryer
-//    always reads the current frame. (Loading it ahead of time does not work
+//    on_request. We load the frame there and release SCL, so the dryer
+//    always reads the current one. A sendOnce() frame goes out at the next
+//    read instead and is then dropped; the R/W bit tells reads from writes. (Loading it ahead of time does not work
 //    on the C3: bytes left in the TX FIFO were found partly drained before
 //    the next read, shifting the frame.) The dryer's master waits up to about
 //    1 ms per clock edge. releaseStuckClock() ensures we never hold SCL longer,
@@ -43,7 +44,7 @@
 namespace esphome::smartsovol {
 
 static_assert(SH01R_STATUS_LEN < I2C_LL_GET(FIFO_LEN), "status must fit the RX FIFO");
-static_assert(SH01R_CMD_LEN < I2C_LL_GET(FIFO_LEN), "command must fit the TX FIFO");
+static_assert(TxFrame::kMax <= I2C_LL_GET(FIFO_LEN), "every frame must fit the TX FIFO");
 // on_request at address match needs a slave that stretches (C3, S3, ...).
 static_assert(SOC_I2C_SLAVE_CAN_GET_STRETCH_CAUSE, "the classic ESP32 is not supported");
 
@@ -60,13 +61,18 @@ bool IRAM_ATTR DryerBus::onReceive(i2c_slave_dev_handle_t, const i2c_slave_rx_do
 }
 
 // Runs in the ISR on every address match, the slave holding SCL. Also on a
-// write's address match: loading the FIFO then is harmless.
+// write's address match: loading the FIFO then is harmless, but it must not
+// use up a sendOnce() frame.
 bool IRAM_ATTR DryerBus::onRequest(i2c_slave_dev_handle_t, const i2c_slave_request_event_data_t *, void *arg) {
     auto *self = static_cast<DryerBus *>(arg);
-    portENTER_CRITICAL_ISR(&self->commandMux_);
+    const bool read = i2c_ll_slave_get_read_write_status(hw()) == I2C_SLAVE_READ_BY_MASTER;
+    portENTER_CRITICAL_ISR(&self->frameMux_);
+    TxFrame &frame = read && self->once_.len != 0 ? self->once_ : self->frame_;
     i2c_ll_txfifo_rst(hw());
-    i2c_ll_write_txfifo(hw(), self->command_, sizeof self->command_);
-    portEXIT_CRITICAL_ISR(&self->commandMux_);
+    i2c_ll_write_txfifo(hw(), frame.data, frame.len);
+    if (read)
+        self->once_.len = 0;
+    portEXIT_CRITICAL_ISR(&self->frameMux_);
     i2c_ll_slave_clear_stretch(hw());
     return false;
 }
@@ -120,10 +126,16 @@ bool DryerBus::begin(int sda, int scl) {
 
 bool DryerBus::receive(RxFrame &frame, TickType_t wait) { return xQueueReceive(queue_, &frame, wait) == pdTRUE; }
 
-void DryerBus::setCommand(const uint8_t (&command)[SH01R_CMD_LEN]) {
-    portENTER_CRITICAL(&commandMux_);
-    memcpy(command_, command, sizeof command_);
-    portEXIT_CRITICAL(&commandMux_);
+void DryerBus::setFrame(const TxFrame &frame) {
+    portENTER_CRITICAL(&frameMux_);
+    frame_ = frame;
+    portEXIT_CRITICAL(&frameMux_);
+}
+
+void DryerBus::sendOnce(const TxFrame &frame) {
+    portENTER_CRITICAL(&frameMux_);
+    once_ = frame;
+    portEXIT_CRITICAL(&frameMux_);
 }
 
 void DryerBus::releaseStuckClock() {

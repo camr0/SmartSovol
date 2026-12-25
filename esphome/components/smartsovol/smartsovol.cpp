@@ -33,6 +33,19 @@ void DryingSwitch::write_state(bool state) { this->parent_->set_drying(state); }
 
 void LiveNumber::control(float value) { this->parent_->set_live(this->op_, value); }
 
+void UpdateButton::press_action() {
+    if (this->cancel_)
+        this->parent_->cancel_update();
+    else
+        this->parent_->start_update();
+}
+
+void UpdateCodeText::control(const std::string &value) {
+    this->parent_->submit_update_code(value);
+    // Empty again: a code is good for one try.
+    this->publish_state("");
+}
+
 void ProfileNumber::restore(float fallback) {
     this->pref_ = this->make_entity_preference<float>();
     float value;
@@ -72,6 +85,11 @@ void SmartSovol::setup() {
     this->start_temperature_->restore(50);
     this->start_duration_->restore("6 h");
     this->start_fan_->restore(100);
+    if (this->bundled_dryer_firmware_text_sensor_ != nullptr) {
+        char version[8];
+        snprintf(version, sizeof version, "%u.%u", this->update_.image().major, this->update_.image().minor);
+        this->bundled_dryer_firmware_text_sensor_->publish_state(version);
+    }
     // Its own task, so the dryer keeps being answered while the main loop is
     // busy with Wi-Fi, OTA or HTTP.
     if (xTaskCreate(linkTask, "smartsovol", 4096, this, 5, nullptr) != pdPASS)
@@ -92,15 +110,33 @@ void SmartSovol::linkTask(void *arg) {
             LockGuard lock(self->mutex_);
             // Read the clock under the lock: a time older than a command's
             // sentMs would wrap around and expire it at once.
-            self->link_.receive(rx.data, rx.len, millis());
+            const uint32_t now = millis();
+            if (rx.len > 0 && rx.data[0] == SH01B_STATUS_MAGIC)
+                self->update_.receive(rx.data, rx.len, now);
+            else if (self->link_.receive(rx.data, rx.len, now))
+                self->update_.appRunning();
         }
-        uint8_t frame[SH01R_CMD_LEN];
+        // The dryer reads right after it writes, so this frame answers the
+        // frame just received at its next exchange.
+        TxFrame frame, once;
         {
             LockGuard lock(self->mutex_);
-            self->link_.tick(millis());
-            self->link_.commandFrame(frame);
+            const uint32_t now = millis();
+            self->link_.tick(now);
+            self->update_.tick(self->link_, now);
+            if (self->update_.present(now)) {
+                frame.len = once.len = SH01B_REPLY_LEN;
+                self->update_.replyFrame(frame.data);
+                if (!self->update_.takeOnce(once.data))
+                    once.len = 0;
+            } else {
+                frame.len = SH01R_CMD_LEN;
+                self->link_.commandFrame(frame.data);
+            }
         }
-        self->bus_.setCommand(frame);
+        self->bus_.setFrame(frame);
+        if (once.len != 0)
+            self->bus_.sendOnce(once);
         self->bus_.releaseStuckClock();
     }
 }
@@ -135,29 +171,57 @@ void SmartSovol::set_live(uint8_t op, float value) {
 
 void SmartSovol::send_(uint8_t op, uint8_t temp_c, uint16_t minutes, uint8_t fan_pct) {
     LockGuard lock(this->mutex_);
-    const Outcome outcome = this->link_.submit(op, temp_c, minutes, fan_pct, millis());
+    const uint32_t now = millis();
+    if (this->update_.busy(now)) {
+        this->log_.record(op, Outcome::Updating);
+        return;
+    }
+    const Outcome outcome = this->link_.submit(op, temp_c, minutes, fan_pct, now);
     this->log_.record(op, outcome, outcome == Outcome::Pending ? this->link_.last().id : 0);
 }
 
+void SmartSovol::start_update() {
+    LockGuard lock(this->mutex_);
+    this->update_.start(this->link_, millis());
+}
+
+void SmartSovol::cancel_update() {
+    LockGuard lock(this->mutex_);
+    this->update_.cancel(millis());
+}
+
+void SmartSovol::submit_update_code(const std::string &code) {
+    LockGuard lock(this->mutex_);
+    if (!this->update_.submitCode(code.c_str(), millis()))
+        ESP_LOGW(TAG, "Update code ignored: the dryer isn't asking for one, or it isn't 4 digits");
+}
+
 void SmartSovol::loop() {
-    bool online, has_status;
+    bool online, updating, has_status;
     sh01r_status_t s;
+    char update_text[80];
     {
         LockGuard lock(this->mutex_);
         const uint32_t now = millis();
         this->link_.tick(now);
-        online = this->link_.online(now);
+        this->update_.tick(this->link_, now);
+        updating = this->update_.present(now);
+        // In the bootloader the app's last values are stale.
+        online = this->link_.online(now) && !updating;
         has_status = this->link_.hasStatus();
         s = this->link_.status();
         this->log_.follow(this->link_.last());
+        this->update_.describe(update_text, sizeof update_text);
     }
 
     char text[40];
     this->log_.format(text, sizeof text);
     if (text[0] != '\0')
         publish(this->last_command_text_sensor_, text);
-    this->dryer_online_binary_sensor_->publish_state(online);
-    publish(this->state_text_sensor_, stateName(online, s.state));
+    if (this->dryer_update_text_sensor_ != nullptr)
+        publish(this->dryer_update_text_sensor_, update_text);
+    this->dryer_online_binary_sensor_->publish_state(online || updating);
+    publish(this->state_text_sensor_, updating ? "updating" : stateName(online, s.state));
     if (!has_status)
         return;
 

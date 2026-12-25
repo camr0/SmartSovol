@@ -1,0 +1,185 @@
+# A tag vX.Y.Z builds and publishes a release: the GitHub release with its
+# assets, and the web installer plus update manifest on GitHub Pages.
+# Run it by hand (Actions → Release → Run workflow) for a dry run that builds
+# everything, keeps it as workflow artifacts, and publishes nothing.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  PUBLISH: ${{ github.event_name == 'push' }}
+
+jobs:
+  version:
+    name: Check versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: |
+          version=$(python3 tools/release/release.py check ${TAG:+--tag "$TAG"})
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  dryer-firmware:
+    name: Dryer firmware
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/arm-toolchain
+      - run: make -C firmware/hc32 clean all test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dryer-firmware
+          if-no-files-found: error
+          path: |
+            firmware/hc32/build/sovol_sh01_app.bin
+            firmware/hc32/build/sovol_sh01_boot.bin
+            firmware/hc32/build/sovol_sh01_full.bin
+
+  bridge:
+    name: Bridge image ${{ matrix.chip }}
+    needs: dryer-firmware
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - chip: ESP32-C3
+            cache: esp32c3
+            substitutions: -s board esp32-c3-devkitm-1 -s sda_pin GPIO0 -s scl_pin GPIO1
+          - chip: ESP32-S3
+            cache: esp32s3
+            substitutions: -s board esp32-s3-devkitc-1 -s sda_pin GPIO8 -s scl_pin GPIO9
+    steps:
+      - uses: actions/checkout@v7
+      # The very dryer build the release publishes.
+      - uses: actions/download-artifact@v8
+        with:
+          name: dryer-firmware
+          path: firmware/hc32/build
+      - uses: ./.github/actions/esphome
+        with:
+          cache-key: ${{ matrix.cache }}
+      - name: OTA signing key
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
+        run: |
+          umask 077
+          if [ -n "$OTA_SIGNING_KEY" ]; then
+            printf '%s\n' "$OTA_SIGNING_KEY" > esphome/ota-signing-key.pem
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::The OTA_SIGNING_KEY secret is missing. Bridges accept only images signed with it: see esphome/README.md, Prebuilt image."
+            exit 1
+          else
+            echo "::notice::Dry run without OTA_SIGNING_KEY: signing with a throwaway key. Don't install these images."
+            openssl genrsa -out esphome/ota-signing-key.pem 3072
+          fi
+      - run: esphome ${{ matrix.substitutions }} compile smartsovol-release.yaml
+        working-directory: esphome
+      - name: Keep the images
+        run: |
+          mkdir -p out
+          cp esphome/.esphome/build/smartsovol/build/firmware.factory.bin out/factory.bin
+          cp esphome/.esphome/build/smartsovol/build/firmware.ota.bin out/ota.bin
+          rm esphome/ota-signing-key.pem
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bridge-${{ matrix.chip }}
+          if-no-files-found: error
+          path: out/
+
+  publish:
+    name: Publish
+    needs: [version, bridge]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      pages: ${{ steps.visibility.outputs.pages }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+      - name: Installer site and release assets
+        run: |
+          set -euo pipefail
+          python3 tools/release/release.py site site \
+            --build ESP32-C3 artifacts/bridge-ESP32-C3/factory.bin artifacts/bridge-ESP32-C3/ota.bin \
+            --build ESP32-S3 artifacts/bridge-ESP32-S3/factory.bin artifacts/bridge-ESP32-S3/ota.bin
+          cp installer/index.html site/
+          python3 tools/release/release.py notes > notes.md
+          mkdir assets
+          cp site/firmware/*.bin assets/
+          cp artifacts/dryer-firmware/sovol_sh01_app.bin artifacts/dryer-firmware/sovol_sh01_full.bin assets/
+          (cd assets && sha256sum -- * > SHA256SUMS)
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ env.VERSION }}
+          path: |
+            assets/
+            notes.md
+      # Re-running this workflow for the tag (say, after the repository went
+      # public) refreshes the assets instead of failing on the existing release.
+      - name: GitHub release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" assets/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" assets/* --verify-tag \
+              --title "$(head -1 notes.md | tr -d '*')" --notes-file notes.md
+          fi
+      # GitHub Pages is not available for a private repository on the free plan.
+      # Asked now, not taken from the event, so a re-run sees the current state.
+      - name: Visibility
+        id: visibility
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false ]; then
+            echo "pages=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The repository is private, so the web installer and the update manifest were not deployed to GitHub Pages. After making it public, re-run this workflow for $GITHUB_REF_NAME."
+          fi
+      - name: Pages site
+        if: steps.visibility.outputs.pages == 'true'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  pages:
+    name: Deploy GitHub Pages
+    needs: publish
+    if: needs.publish.outputs.pages == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

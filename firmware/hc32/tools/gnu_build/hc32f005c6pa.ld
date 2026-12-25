@@ -1,9 +1,11 @@
+/* SmartSovol application, started by the bootloader (docs/UPDATE.md).
+ * Addresses: protocol/sh01_boot.h. */
 ENTRY(Reset_Handler)
 
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 0x00007000
-    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 0x00001000
+    FLASH (rx)  : ORIGIN = 0x00001800, LENGTH = 0x00005600 /* SH01B_APP_BASE, SH01B_APP_MAX */
+    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 0x00000FF8 /* below SH01B_MAILBOX_ADDR */
 }
 
 _estack = ORIGIN(RAM) + LENGTH(RAM);
@@ -12,8 +14,9 @@ SECTIONS
 {
     .isr_vector :
     {
-        . = ALIGN(256);
         KEEP(*(.isr_vector))
+        . = 0xC0; /* SH01B_INFO_OFFSET */
+        KEEP(*(.app_info))
         . = ALIGN(4);
     } > FLASH
 
@@ -65,5 +68,7 @@ SECTIONS
     }
 }
 
+ASSERT(ORIGIN(FLASH) % 256 == 0, "vector table must be 256-byte aligned")
+ASSERT(app_info == ORIGIN(FLASH) + 0xC0, "app info must sit at SH01B_APP_BASE + SH01B_INFO_OFFSET")
 ASSERT(_ebss <= ORIGIN(RAM) + LENGTH(RAM), "RAM overflow")
-ASSERT(SIZEOF(.isr_vector) + SIZEOF(.text) + SIZEOF(.ARM.exidx) + SIZEOF(.data) <= LENGTH(FLASH), "application overlaps reserved storage")
+ASSERT(SIZEOF(.isr_vector) + SIZEOF(.text) + SIZEOF(.ARM.exidx) + SIZEOF(.data) <= LENGTH(FLASH), "application overlaps the app record")

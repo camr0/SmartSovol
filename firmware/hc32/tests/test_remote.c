@@ -233,7 +233,7 @@ int main(void) {
         CHECK(seen.remaining_min == rows[row].remaining && seen.total_min == rows[row].total);
         CHECK(heater == (rows[row].state == SH01R_STATE_DRYING));
         CHECK(light == (rows[row].state != SH01R_STATE_OFF));
-        CHECK(seen.fw_major == 1u && seen.fw_minor == 0u && seen.profile == 0xFFu);
+        CHECK(seen.fw_major == 1u && seen.fw_minor == 1u && seen.profile == 0xFFu);
     }
 
     /* A new seq is required; NOP and damaged frames do nothing. */

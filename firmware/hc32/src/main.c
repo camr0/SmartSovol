@@ -5,9 +5,14 @@
 #include "lcd.h"
 #include "remote.h"
 #include "sensor.h"
+#include "sh01_boot.h"
 #include "sysctrl.h"
 #include "wdt.h"
-const char firmware_version[] __attribute__((used, section(".firmware_info"))) = FW_VERSION " SmartSovol 1.0";
+const char firmware_version[] __attribute__((used, section(".firmware_info"))) =
+    FW_VERSION " SmartSovol " SMARTSOVOL_FW_VERSION;
+/* Read by the bootloader's bridge from the image it carries (docs/UPDATE.md). */
+const sh01b_app_info_t app_info __attribute__((used, section(".app_info"))) = {
+    SH01B_INFO_MAGIC, SMARTSOVOL_FW_MAJOR, SMARTSOVOL_FW_MINOR, {0u, 0u}};
 
 static void failed(void) {
     hal_heater(false);

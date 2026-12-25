@@ -3,8 +3,11 @@
 #include "sh01_remote.h"
 #define FW_VERSION "1.5.1"
 /* SmartSovol additions, reported over the remote link. */
-#define SMARTSOVOL_FW_MAJOR 1u
-#define SMARTSOVOL_FW_MINOR 0u
+#define SMARTSOVOL_FW_MAJOR 1
+#define SMARTSOVOL_FW_MINOR 1
+#define SH01_STR_(x) #x
+#define SH01_STR(x) SH01_STR_(x)
+#define SMARTSOVOL_FW_VERSION SH01_STR(SMARTSOVOL_FW_MAJOR) "." SH01_STR(SMARTSOVOL_FW_MINOR)
 #define SH01_REMOTE_BACKOFF_MS SH01R_BACKOFF_MS /* sh01_remote.h */
 #define SH01_REMOTE_STRETCH_POLLS 500u
 #define SH01_FAN_START_MS 500u

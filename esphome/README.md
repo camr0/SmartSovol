@@ -220,7 +220,7 @@ meanwhile. The new release may bring new dryer firmware, which shows up as the
 | Dryer firmware | update | installed = the dryer's firmware, latest = the one this bridge carries. Unknown until the bridge has heard the dryer. Install always asks the dryer, and a refusal shows in its notes and in `Dryer update`; see below. Only with `dryer_firmware_file`, like the three below |
 | Dryer update code | text | the 4-digit code the dryer shows. Under *Configuration* |
 | Cancel dryer update | button | under *Configuration* |
-| Dryer update | text sensor | progress, see below. Under *Diagnostic* |
+| Dryer update | text sensor | progress, see below. Under *Diagnostic*, disabled by default: the update's notes and progress bar show the same |
 
 The dryer is **offline** after 10 s without a status frame. Values then become
 unknown, but `Drying` keeps its last state: losing the link doesn't stop a cycle.

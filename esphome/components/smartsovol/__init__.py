@@ -25,6 +25,7 @@ from esphome.components import (
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
+    CONF_DISABLED_BY_DEFAULT,
     CONF_NAME,
     DEVICE_CLASS_CONNECTIVITY,
     DEVICE_CLASS_DURATION,
@@ -173,8 +174,8 @@ def _dryer_firmware_file(value):
     return str(path)
 
 
-def _entity(key, name, schema):
-    return {cv.Optional(key, default={CONF_NAME: name}): schema}
+def _entity(key, name, schema, **defaults):
+    return {cv.Optional(key, default={CONF_NAME: name, **defaults}): schema}
 
 
 def _schema():
@@ -210,11 +211,13 @@ def _schema():
         "Dryer firmware",
         update.update_schema(DryerFirmwareUpdate, device_class="firmware"),
     )
-    # Used only during an update, so kept off the device's Controls list.
+    # Used only during an update, so kept off the device's Controls list. The
+    # status is also in the update's notes and progress, so it starts disabled.
     schema |= _entity(
         "dryer_update",
         "Dryer update",
         text_sensor.text_sensor_schema(icon="mdi:update", entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+        **{CONF_DISABLED_BY_DEFAULT: True},
     )
     schema |= _entity(
         "cancel_dryer_update",

@@ -8,7 +8,6 @@ const char *failureText(UpdateFailure f) {
         case UpdateFailure::Drying: return "refused: dryer is drying";
         case UpdateFailure::Fault: return "refused: dryer has a fault";
         case UpdateFailure::Unsupported: return "refused: dryer firmware can't update";
-        case UpdateFailure::Locked: return "refused: too many wrong codes, power-cycle the dryer to try again";
         case UpdateFailure::Refused: return "refused by the dryer";
         case UpdateFailure::Offline: return "refused: dryer offline";
         case UpdateFailure::Busy: return "refused: another command is pending";
@@ -44,7 +43,6 @@ UpdateFailure ackFailure(Outcome o) {
         case Outcome::BadState: return UpdateFailure::Drying;
         case Outcome::Fault: return UpdateFailure::Fault;
         case Outcome::BadOp: return UpdateFailure::Unsupported;
-        case Outcome::Locked: return UpdateFailure::Locked;
         default: return UpdateFailure::Refused;
     }
 }

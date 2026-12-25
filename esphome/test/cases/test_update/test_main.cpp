@@ -378,7 +378,6 @@ static void test_request_outcomes() {
         {"drying", SH01R_RES_BAD_STATE, 0, "refused: dryer is drying"},
         {"fault", SH01R_RES_FAULT, 0, "refused: dryer has a fault"},
         {"old firmware", SH01R_RES_BAD_OP, 0, "refused: dryer firmware can't update"},
-        {"locked out", SH01R_RES_LOCKED, 0, "refused: too many wrong codes, power-cycle the dryer to try again"},
         {"acked, still rebooting", SH01R_RES_OK, DryerUpdate::kEnterTimeoutMs - 1000, "waiting for dryer"},
         {"acked, never shows up", SH01R_RES_OK, DryerUpdate::kEnterTimeoutMs, "failed: dryer did not enter update mode"},
     };

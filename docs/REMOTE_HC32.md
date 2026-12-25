@@ -28,7 +28,6 @@ Results:
 | `BAD_RANGE` | unsupported value (checked before state) |
 | `FAULT` | latched fault, storage error, or a live safety condition (no valid chamber sensor, NTC invalid, chamber ≥ 73 °C or ≤ −10 °C) |
 | `BAD_STATE` | `SET_*` while not drying; `ENTER_UPDATE` while drying |
-| `LOCKED` | `ENTER_UPDATE` after `SH01B_CODE_TRIES` wrong update codes, until the dryer is power-cycled (docs/UPDATE.md) |
 | `OK` | done; also `STOP` when already off, and `SET_TEMP`/`SET_FAN` to the current value |
 
 ### Behaviour worth knowing

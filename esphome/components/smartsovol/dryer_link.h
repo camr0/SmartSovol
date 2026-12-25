@@ -19,8 +19,7 @@ enum class Outcome : uint8_t {
     Unknown,  // no ack (timeout or dryer reboot): it may or may not have run
     Offline,  // rejected: no recent status frame
     Busy,     // rejected: another command is in flight
-    Updating, // rejected: the dryer is being updated (DryerUpdate::busy)
-    Locked    // ENTER_UPDATE refused: too many wrong codes, until a power cycle
+    Updating  // rejected: the dryer is being updated (DryerUpdate::busy)
 };
 
 const char *outcomeName(Outcome o);

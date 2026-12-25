@@ -3,7 +3,7 @@
 const char *outcomeName(Outcome o) {
     static const char *const names[] = {"none",   "pending", "ok",      "bad_range", "bad_state",
                                         "bad_op", "fault",   "unknown", "offline",   "busy",
-                                        "updating", "locked"};
+                                        "updating"};
     return names[static_cast<uint8_t>(o)];
 }
 
@@ -24,7 +24,6 @@ Outcome ackOutcome(uint8_t result) {
         case SH01R_RES_BAD_RANGE: return Outcome::BadRange;
         case SH01R_RES_BAD_STATE: return Outcome::BadState;
         case SH01R_RES_FAULT: return Outcome::Fault;
-        case SH01R_RES_LOCKED: return Outcome::Locked;
         default: return Outcome::BadOp;
     }
 }

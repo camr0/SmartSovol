@@ -33,7 +33,6 @@ enum class UpdateFailure : uint8_t {
     Drying,       // ENTER_UPDATE refused with BAD_STATE
     Fault,        // refused with FAULT
     Unsupported,  // refused with BAD_OP: the dryer firmware predates updates
-    Locked,       // refused with LOCKED: power-cycle the dryer first
     Refused,      // any other refusal
     Offline,      // no status from the dryer
     Busy,         // another command is pending

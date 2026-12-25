@@ -49,7 +49,6 @@ const controller_state_t *controller_get(void) {
     return NULL;
 }
 void hal_enter_bootloader(void) { CHECK(false); }
-bool hal_update_locked(void) { return false; }
 static uint8_t crc(const uint8_t *p) { return sh01r_crc8(p, 2u); }
 bool bus_write(uint8_t address, const uint8_t *data, size_t length) {
     (void)length;

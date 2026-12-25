@@ -11,8 +11,15 @@ Wire format and constants: `protocol/sh01_boot.h`.
   keys, and approval never goes over I2C: a remote attacker, including one who
   controls the ESP32 or Home Assistant, can't approve an update.
 - The hold must be continuous for `SH01B_HOLD_MS` (2 s) and must start during
-  the prompt: a key held since before the prompt, or stuck, approves nothing.
-  A short press does nothing.
+  the prompt, after M has been seen released for 50 ms. A key held since
+  before the prompt, or stuck, approves nothing, even if another key is
+  pressed meanwhile or M bounces. M is read apart from the other keys. A short
+  press does nothing.
+- The hold is timed from the key samples, each taken before that poll's I2C
+  exchange. Samples more than 50 ms apart start the hold over, so a slow or
+  stalled bus never counts as time M was seen held.
+- The image is taken only from a `HEADER` in the same exchange that completes
+  the hold. If the bridge has gone, nothing is erased and the old app stays.
 - Power or up cancels while a valid app remains. Nothing has to be pressed for
   the update to stop: without approval the bootloader returns to the app after
   `SH01B_CONFIRM_TIMEOUT_MS` (2 min).
@@ -83,9 +90,10 @@ received while receiving, then `donE` or `FAIL`.
    then read a reply frame. The bridge answers each status with a `HEADER`
    reply: the image's length and CRC-32.
 3. Home Assistant shows "hold M on the dryer for 2 seconds (power key
-   cancels)". The person holds M. After `SH01B_HOLD_MS` of one continuous
-   press, begun during this prompt, the bootloader takes the last `HEADER`
-   (without one it keeps waiting), checks the length (1..`SH01B_APP_MAX`;
+   cancels)", without the cancel hint in recovery. The person holds M. After
+   `SH01B_HOLD_MS` of one continuous press, begun during this prompt after a
+   release, the bootloader takes the `HEADER` of that exchange (without one
+   it waits while M stays held), checks the length (1..`SH01B_APP_MAX`;
    no version is sent, so downgrades are allowed), erases the app record page
    first, then the app pages it needs, and switches to RECEIVING.
 4. Power or up instead: FAILED/ABORTED and back to the app. With no valid app

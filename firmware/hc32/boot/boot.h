@@ -11,27 +11,37 @@
 /* DONE or FAILED is reported this long before the app starts. */
 #define SH01_BOOT_REPORT_MS 1000u
 
+/* A release counts once M has read up this long, so contact bounce neither
+ * ends a hold nor arms one. */
+#define SH01_BOOT_RELEASE_MS 50u
+/* Key samples further apart than this saw nothing in between: what they
+ * timed starts over. */
+#define SH01_BOOT_KEY_GAP_MS 50u
+
 typedef enum { BOOT_STAY, BOOT_START_APP } boot_next_t;
-/* The panel as the bootloader reads it. OTHER wins over M: the power key
- * cancels even with M held. */
-typedef enum { BOOT_KEY_NONE, BOOT_KEY_M, BOOT_KEY_OTHER } boot_key_t;
-/* M during WAIT_CONFIRM. A hold counts only from a press seen in this prompt,
- * so a key held since before it, or stuck, approves nothing. */
+/* The keys held, read each on its own. */
+enum { BOOT_KEY_NONE = 0u, BOOT_KEY_M = 1u, BOOT_KEY_OTHER = 2u };
+typedef uint8_t boot_keys_t;
+/* M during WAIT_CONFIRM. A hold counts only from a press after a release seen
+ * in this prompt, so a key held since before it, or stuck, approves nothing. */
 typedef enum { BOOT_HOLD_UNARMED, BOOT_HOLD_UP, BOOT_HOLD_DOWN } boot_hold_t;
 
 typedef struct {
     sh01b_status_t status; /* state, detail, want_offset, ... as sent */
-    uint16_t offer_len;    /* WAIT_CONFIRM: the bridge's last HEADER, 0 = none */
-    uint32_t image_crc;    /* offered, then accepted */
+    uint32_t image_crc;    /* RECEIVING: as approved */
     uint8_t hold;          /* boot_hold_t */
-    uint32_t held_since;   /* BOOT_HOLD_DOWN: when M went down */
+    bool m_down;           /* M at the last key sample */
+    uint32_t key_at;       /* when the keys were last read */
+    uint32_t m_since;      /* M has read m_down since then */
+    uint32_t held_since;   /* BOOT_HOLD_DOWN: when the hold, as timed, began */
     uint32_t deadline; /* WAIT_CONFIRM, RECEIVING: timeout; DONE, FAILED: end of report */
 } boot_t;
 
 /* Committed app record and CRC-32 over the image both match. */
 bool boot_app_valid(void);
 void boot_begin(boot_t *b, uint32_t now);
-/* One exchange with the bridge, then whatever the reply and the keys ask for. */
+/* Reads the keys at `now`, then one exchange with the bridge, then whatever
+ * the reply and the keys ask for. */
 boot_next_t boot_step(boot_t *b, uint32_t now);
 uint32_t boot_poll_ms(const boot_t *b);
 
@@ -49,7 +59,7 @@ void boot_port_show_prompt(void);
 void boot_port_show_progress(uint8_t percent);
 /* NONE: done. Anything else: failed. */
 void boot_port_show_result(sh01b_fail_t fail);
-boot_key_t boot_port_key(void);
+boot_keys_t boot_port_key(void);
 /* Called during long Flash loops (watchdog). */
 void boot_port_busy(void);
 #endif

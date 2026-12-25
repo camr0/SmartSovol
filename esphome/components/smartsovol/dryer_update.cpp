@@ -199,7 +199,9 @@ void DryerUpdate::describe(char *out, size_t size) const {
         case UpdatePhase::Requested:
         case UpdatePhase::WaitDryer: snprintf(out, size, "waiting for dryer"); break;
         case UpdatePhase::WaitConfirm:
-            snprintf(out, size, "hold M on the dryer for %u seconds (power key cancels)", SH01B_HOLD_MS / 1000u);
+            // In recovery there is no app to cancel back to.
+            snprintf(out, size, "hold M on the dryer for %u seconds%s", SH01B_HOLD_MS / 1000u,
+                     (status_.flags & SH01B_FLAG_APP_VALID) ? " (power key cancels)" : "");
             break;
         case UpdatePhase::Sending: snprintf(out, size, "flashing %d%%", progress()); break;
         case UpdatePhase::Done: snprintf(out, size, "done, now %u.%u", image_.major, image_.minor); break;

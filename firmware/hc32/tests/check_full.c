@@ -26,7 +26,7 @@ uint16_t boot_port_session(void) { return 1u; }
 void boot_port_show_prompt(void) {}
 void boot_port_show_progress(uint8_t p) { (void)p; }
 void boot_port_show_result(sh01b_fail_t f) { (void)f; }
-boot_key_t boot_port_key(void) { return BOOT_KEY_NONE; }
+boot_keys_t boot_port_key(void) { return BOOT_KEY_NONE; }
 void boot_port_busy(void) {}
 
 static bool vectors_ok(uint32_t base, uint32_t end) {

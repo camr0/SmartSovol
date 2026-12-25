@@ -52,10 +52,8 @@ bool boot_port_exchange(const uint8_t status[SH01B_STATUS_LEN], uint8_t reply[SH
 }
 
 /* Key 0 is power, 1 is M, 2 is up (src/controller.c). */
-boot_key_t boot_port_key(void) {
-    if (hal_key(0u) || hal_key(2u))
-        return BOOT_KEY_OTHER;
-    return hal_key(1u) ? BOOT_KEY_M : BOOT_KEY_NONE;
+boot_keys_t boot_port_key(void) {
+    return (hal_key(1u) ? BOOT_KEY_M : 0u) | (hal_key(0u) || hal_key(2u) ? BOOT_KEY_OTHER : 0u);
 }
 /* M's own LED lights while the prompt waits for it. */
 void boot_port_show_prompt(void) {

@@ -36,7 +36,7 @@ static FirmwareImage image() {
 // ---- The bootloader's board ----
 static uint8_t flash[0x8000];
 static uint16_t session;
-static boot_key_t key;  // what the person at the dryer holds
+static boot_keys_t key;  // what the person at the dryer holds
 static uint8_t loaded[SH01B_REPLY_LEN];  // the frame the bridge has set
 static uint8_t lastStatus[SH01B_STATUS_LEN];
 static unsigned dropEvery, exchangeCount;  // every Nth reply is lost on the bus
@@ -71,7 +71,7 @@ uint16_t boot_port_session(void) { return ++session; }
 void boot_port_show_prompt(void) {}
 void boot_port_show_progress(uint8_t) {}
 void boot_port_show_result(sh01b_fail_t) {}
-boot_key_t boot_port_key(void) { return key; }
+boot_keys_t boot_port_key(void) { return key; }
 void boot_port_busy(void) {}
 }
 
@@ -168,8 +168,11 @@ struct Rig {
         appStatus(1, ackResult);  // the first command has seq 1
     }
 
-    // The person holds M until the bootloader accepts, then lets go.
+    // The person, hands off long enough for the bootloader to see M released,
+    // holds M until the bootloader accepts, then lets go.
     void holdM() {
+        key = BOOT_KEY_NONE;
+        exchanges(SH01_BOOT_RELEASE_MS / SH01B_POLL_IDLE_MS + 1);
         key = BOOT_KEY_M;
         untilStateChanges();
         key = BOOT_KEY_NONE;
@@ -245,7 +248,7 @@ static void test_power_cut_mid_transfer_starts_over() {
 
     rig.dryerReboots();  // a new session; no valid app now
     rig.exchanges(3);
-    TEST_ASSERT_EQUAL_STRING("hold M on the dryer for 2 seconds (power key cancels)", rig.text());
+    TEST_ASSERT_EQUAL_STRING("hold M on the dryer for 2 seconds", rig.text());
     rig.holdM();
     for (int i = 0; i < 5000 && rig.inBoot; ++i)
         rig.exchange();

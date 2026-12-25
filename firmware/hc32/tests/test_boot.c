@@ -61,7 +61,7 @@ void boot_port_busy(void) {}
 
 /* ---- Fake person: presses, timed from when the prompt appears ---- */
 typedef struct {
-    boot_key_t key; /* BOOT_KEY_NONE: no press */
+    boot_keys_t key; /* BOOT_KEY_NONE: no press */
     uint32_t at, ms;
 } press_t;
 #define M_KEY(at, ms) {BOOT_KEY_M, at, ms}
@@ -72,6 +72,8 @@ typedef struct {
     const char *name;
     bool installed;     /* a valid app is there before the update */
     press_t press[2];
+    unsigned lost_after; /* exchanges before the bridge vanishes; 0 = never */
+    uint32_t slow_ms;    /* while asking: every other exchange takes this long */
     bool no_offer;      /* the bridge offers no image */
     bool bad_session;   /* every reply carries a stale session */
     bool reorder;       /* every 5th DATA reply is for the wrong offset */
@@ -90,15 +92,14 @@ static const scenario_t *sc;
 static uint32_t prompt_at;
 static bool done_shown, failed_shown;
 
-/* As the board reads the panel: any other key wins over M. */
-boot_key_t boot_port_key(void) {
-    boot_key_t key = BOOT_KEY_NONE;
+boot_keys_t boot_port_key(void) {
+    boot_keys_t keys = BOOT_KEY_NONE;
     for (unsigned i = 0u; i < 2u; ++i) {
         const press_t *p = &sc->press[i];
-        if (p->key > key && now - prompt_at >= p->at && now - prompt_at - p->at < p->ms)
-            key = p->key;
+        if (now - prompt_at >= p->at && now - prompt_at - p->at < p->ms)
+            keys |= p->key;
     }
-    return key;
+    return keys;
 }
 void boot_port_show_prompt(void) { prompt_at = now; }
 void boot_port_show_progress(uint8_t percent) { CHECK(percent < 100u); }
@@ -109,7 +110,7 @@ void boot_port_show_result(sh01b_fail_t fail) {
 
 /* ---- Fake bridge ---- */
 static uint8_t image[SH01B_APP_MAX], old_image[3000];
-static unsigned data_sent;
+static unsigned data_sent, exchanges;
 static uint8_t fail_seen;
 static bool done_seen, recovered;
 
@@ -137,6 +138,8 @@ bool boot_port_exchange(const uint8_t out[SH01B_STATUS_LEN], uint8_t in[SH01B_RE
     CHECK(s.session && s.boot_major == 2u && s.boot_minor == 0u);
     CHECK(((s.flags & SH01B_FLAG_APP_VALID) != 0u) == boot_app_valid());
     recovered |= s.state == SH01B_STATE_WAIT_CONFIRM && fail_seen;
+    if (s.state == SH01B_STATE_WAIT_CONFIRM && ++exchanges % 2u)
+        now += sc->slow_ms;
     r.session_echo = sc->bad_session ? (uint16_t)(s.session ^ 1u) : s.session;
     switch (s.state) {
     case SH01B_STATE_WAIT_CONFIRM:
@@ -169,7 +172,7 @@ bool boot_port_exchange(const uint8_t out[SH01B_STATUS_LEN], uint8_t in[SH01B_RE
         CHECK(false);
     }
     sh01b_reply_pack(&r, in);
-    return true;
+    return !sc->lost_after || exchanges <= sc->lost_after; /* the status still arrives */
 }
 
 static void reset_world(const scenario_t *s, uint32_t seed) {
@@ -188,7 +191,7 @@ static void reset_world(const scenario_t *s, uint32_t seed) {
     make_image(image, sizeof image, !s->foreign);
     memcpy(untouchable, flash, sizeof flash);
     done_shown = failed_shown = done_seen = recovered = power_cut = false;
-    data_sent = 0u;
+    data_sent = exchanges = 0u;
     fail_seen = 0u;
     flash_ops = 0u;
     power_left = UINT32_MAX;
@@ -233,6 +236,20 @@ static void scenarios(void) {
          .outcome = BOOT_START_APP, .new_app = true},
         {"power key ignored during the transfer", true, {HOLD, POWER_KEY(6000u, 500u)}, .len = SH01B_APP_MAX,
          .outcome = BOOT_START_APP, .new_app = true},
+        {"no app: M held since before, power tapped", false, {M_KEY(0u, FOREVER), POWER_KEY(3000u, 200u)},
+         .len = 1001, .outcome = BOOT_STAY, .fail = SH01B_FAIL_TIMEOUT},
+        {"no app: M held since before, a bounce", false, {M_KEY(0u, 3000u), M_KEY(3020u, FOREVER)}, .len = 1001,
+         .outcome = BOOT_STAY, .fail = SH01B_FAIL_TIMEOUT},
+        {"a bounce in the hold", true, {M_KEY(3000u, 1000u), M_KEY(4020u, 1500u)}, .len = 1001,
+         .outcome = BOOT_START_APP, .new_app = true},
+        {"slow bus, hold M", true, {HOLD}, .slow_ms = 30u, .len = 1001, .outcome = BOOT_START_APP, .new_app = true},
+        /* Pressed during a slow exchange: the hold counts from when M was read */
+        {"slow bus, M just under 2 s", true, {M_KEY(2965u, 1990u)}, .slow_ms = 30u, .len = 1001,
+         .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
+        {"stalled bus: the hold starts over", true, {HOLD}, .slow_ms = 1000u, .len = 1001, .outcome = BOOT_START_APP,
+         .fail = SH01B_FAIL_TIMEOUT},
+        {"bridge gone before the hold ends", true, {HOLD}, .lost_after = 100u, .len = 1001,
+         .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
         /* The bridge */
         {"largest image", true, {HOLD}, .len = SH01B_APP_MAX, .outcome = BOOT_START_APP, .new_app = true},
         {"recovery install", false, {HOLD}, .len = 4096, .outcome = BOOT_START_APP, .new_app = true},

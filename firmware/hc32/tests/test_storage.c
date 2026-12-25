@@ -122,8 +122,9 @@ static void test_torn_append_and_erase(void) {
         CHECK(storage_save(&c));
     }
     memcpy(snapshot, flash, sizeof flash);
-    for (unsigned mode = 0u; mode < 3u; ++mode)
-        for (unsigned step = 1u; step <= 5u; ++step) {
+    /* volatile: setjmp below, and GCC can't tell they don't change before the longjmp. */
+    for (volatile unsigned mode = 0u; mode < 3u; ++mode)
+        for (volatile unsigned step = 1u; step <= 5u; ++step) {
             memcpy(flash, snapshot, sizeof flash);
             operations = 0u;
             cut_at = step;

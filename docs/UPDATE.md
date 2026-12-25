@@ -109,7 +109,7 @@ wrong code, or `Ent` when the noise check failed.
 
 ## Update flow
 
-1. Home Assistant: press **Update dryer firmware**. The bridge sends
+1. Home Assistant: install the **Dryer firmware** update. The bridge sends
    `SH01R_OP_ENTER_UPDATE`. The app refuses it while drying (BAD_STATE) and
    in a latched fault (FAULT), which the reboot would otherwise clear.
    Otherwise it acks OK, keeps answering until that ack has gone out in a
@@ -155,12 +155,24 @@ and while receiving (the old app is already erased), keys are ignored.
   embedded into the ESPHome build at compile time from the component's
   `dryer_firmware_file` option (not `dryer_firmware`, which names the text
   sensor for the running version). Without the option the update entities
-  don't exist. Updating the bridge over ESPHome OTA therefore delivers the
+  don't exist. Updating the bridge over Wi-Fi therefore delivers the
   matching dryer firmware.
-- Entities: buttons **Update dryer firmware** and **Cancel dryer update**; text
-  **Dryer update code**; text sensors **Dryer update** (status) and **Bundled
-  dryer firmware** (version). Cancel sends `ABORT` to the bootloader, or, if it
-  has not shown up yet, to the session that does.
+- Entities: update **Dryer firmware**; text **Dryer update code**; button
+  **Cancel dryer update**; text sensor **Dryer update** (status). Cancel sends
+  `ABORT` to the bootloader, or, if it has not shown up yet, to the session
+  that does.
+- The update entity only maps `DryerUpdate`, which stays the one state
+  machine. Installed version: the app's status (the bundled version between
+  DONE and the new app's first status). Latest: the bundled image. Installing
+  while `DryerUpdate` runs (from the request until DONE or FAILED), with the
+  percentage while sending. Install calls the same start as before. Its
+  release summary tells the user to type the code and appends the
+  **Dryer update** text.
+- A newer bridge must keep working with older dryer firmware: the normal
+  link stays protocol v2 (`protocol/sh01_remote.h`), and the update path
+  needs only `ENTER_UPDATE` and the bootloader. A bridge release may bundle
+  dryer firmware the dryer doesn't run yet; nothing changes on the dryer
+  until someone installs it and types the code.
 - The bridge recognises bootloader frames by magic `0xB0` and answers them with
   reply frames; normal status frames (`0xD5`) resume when the app runs.
 - A typed code stays in the reply until a status shows tries left changed or

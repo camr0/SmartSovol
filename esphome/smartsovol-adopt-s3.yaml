@@ -1,0 +1,9 @@
+# smartsovol-adopt.yaml for a prebuilt ESP32-S3 bridge: the dashboard's "Take
+# control" of one starts from this file. See smartsovol-adopt.yaml.
+substitutions:
+  board: esp32-s3-devkitc-1
+  sda_pin: GPIO8
+  scl_pin: GPIO9
+
+packages:
+  adopt: !include smartsovol-adopt.yaml

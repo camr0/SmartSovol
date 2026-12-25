@@ -64,7 +64,7 @@ public:
     void setImage(const FirmwareImage &image) { image_ = image; }
     const FirmwareImage &image() const { return image_; }
 
-    // "Update dryer firmware": sends ENTER_UPDATE through link.
+    // Starts an update ("Dryer firmware" install): sends ENTER_UPDATE through link.
     void start(DryerLink &link, uint32_t now);
     // "Dryer update code". False if not waiting for a code or not 4 digits.
     bool submitCode(const char *code, uint32_t now);
@@ -93,6 +93,13 @@ public:
 
     UpdatePhase phase() const { return phase_; }
     UpdateFailure failure() const { return failure_; }
+    // From the request until DONE or FAILED.
+    bool active() const {
+        return phase_ == UpdatePhase::Requested || phase_ == UpdatePhase::WaitDryer ||
+               phase_ == UpdatePhase::WaitCode || phase_ == UpdatePhase::Sending;
+    }
+    // Percent of the image written while sending (0..99), else -1.
+    int progress() const;
     // The "Dryer update" text.
     void describe(char *out, size_t size) const;
 

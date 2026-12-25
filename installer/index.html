@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install SmartSovol</title>
+  <meta name="description" content="Install the SmartSovol bridge for the Sovol SH01 filament dryer on an ESP32 from your browser.">
+  <!-- ESP Web Tools, a pinned and checksummed npm release copied next to this
+       page by .github/workflows/release.yml. -->
+  <script type="module" src="esp-web-tools/install-button.js"></script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f7f7f5;
+      --card: #ffffff;
+      --text: #1d1d1f;
+      --muted: #5f6368;
+      --line: #e3e3df;
+      --accent: #c2410c;
+      --accent-text: #ffffff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #141414;
+        --card: #1e1e1e;
+        --text: #ededed;
+        --muted: #a1a1a1;
+        --line: #303030;
+        --accent: #fb923c;
+        --accent-text: #1a1a1a;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    main { max-width: 40rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+    h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 0.5rem; letter-spacing: -0.01em; }
+    h2 { font-size: 1.1rem; margin: 2.25rem 0 0.75rem; }
+    p { margin: 0 0 1rem; }
+    .lead { color: var(--muted); font-size: 1.1rem; margin-bottom: 2rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 1.5rem;
+    }
+    .install { display: flex; flex-direction: column; gap: 0.75rem; align-items: flex-start; }
+    esp-web-install-button button {
+      background: var(--accent);
+      color: var(--accent-text);
+      border: 0;
+      border-radius: 8px;
+      padding: 0.75rem 1.4rem;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .small { color: var(--muted); font-size: 0.9rem; margin: 0; }
+    ol { padding-left: 1.25rem; margin: 0; }
+    li { margin: 0 0 0.6rem; }
+    a { color: var(--accent); }
+    code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; }
+    footer { margin-top: 3rem; color: var(--muted); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Install SmartSovol</h1>
+    <p class="lead">Puts a Sovol SH01 filament dryer in Home Assistant through an ESP32 wired
+      inside it. Later releases arrive as updates in Home Assistant.</p>
+
+    <div class="card install">
+      <esp-web-install-button manifest="manifest.json">
+        <button slot="activate">Install SmartSovol</button>
+        <span slot="unsupported">Your browser can't install from a web page. Use Chrome or Edge on a computer.</span>
+        <span slot="not-allowed">The installer needs the page served over HTTPS.</span>
+      </esp-web-install-button>
+      <p class="small">ESP32-C3 or ESP32-S3, connected to this computer by USB. Chrome or Edge.</p>
+    </div>
+
+    <h2>Steps</h2>
+    <ol>
+      <li>The dryer needs the SmartSovol dryer firmware, flashed once over USB:
+        <a href="https://github.com/camr0/SmartSovol/tree/main/tools/isp">tools/isp</a>.</li>
+      <li>Unplug the ESP32 from the dryer's power and plug it into this computer.
+        Press <strong>Install SmartSovol</strong> and pick its serial port.</li>
+      <li>When asked, enter your Wi-Fi network. No Wi-Fi password is built into the image.</li>
+      <li>Wire the ESP32 to the dryer
+        (<a href="https://github.com/camr0/SmartSovol/blob/main/esphome/README.md#wiring">wiring</a>)
+        and power it up.</li>
+      <li>In Home Assistant, add the discovered <code>smartsovol</code> device under
+        <em>Settings → Devices &amp; services</em> within 30 minutes of power-up. Home Assistant
+        sets its encryption key.</li>
+    </ol>
+
+    <h2>Updates</h2>
+    <p>Each release shows up in Home Assistant as a <strong>Bridge firmware</strong> update. A
+      release can also bring new dryer firmware, shown as <strong>Dryer firmware</strong>:
+      installing it needs the 4-digit code shown on the dryer's display.</p>
+
+    <h2>Using Klipper, or want your own settings?</h2>
+    <p>The prebuilt image has no web page or REST API. For Klipper/Mainsail, or your own
+      passwords, <a href="https://github.com/camr0/SmartSovol/blob/main/esphome/README.md#install">build
+      the bridge yourself</a>.</p>
+
+    <footer>
+      <a href="https://github.com/camr0/SmartSovol">SmartSovol on GitHub</a> ·
+      <a href="https://github.com/camr0/SmartSovol/releases">Releases</a>
+    </footer>
+  </main>
+</body>
+</html>

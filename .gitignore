@@ -7,3 +7,6 @@ firmware/stock/*.hex
 esphome/test/.pio/
 __pycache__/
 hardware-local/
+# Private keys, such as the OTA signing key. Keep the release key outside the
+# checkout.
+*.pem

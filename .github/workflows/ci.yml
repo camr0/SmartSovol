@@ -1,0 +1,122 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dryer-firmware:
+    name: Dryer firmware (HC32 build and host tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/arm-toolchain
+      - run: make -C firmware/hc32 clean all test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dryer-firmware
+          if-no-files-found: error
+          path: |
+            firmware/hc32/build/sovol_sh01_app.bin
+            firmware/hc32/build/sovol_sh01_boot.bin
+            firmware/hc32/build/sovol_sh01_full.bin
+
+  bridge-tests:
+    name: Bridge host tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('esphome/test/platformio.ini') }}
+      - run: pip install platformio
+      - run: pio test -d esphome/test
+
+  esphome:
+    name: ESPHome ${{ matrix.config }} ${{ matrix.chip }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The release builds share their cache keys with release.yml, so a tag
+        # starts from main's cache. Every entry has its own key: jobs that run
+        # at once can't save the same one.
+        include:
+          - config: smartsovol.yaml
+            chip: ESP32-C3
+            cache: esp32c3-own
+          - config: smartsovol-release.yaml
+            chip: ESP32-C3
+            cache: esp32c3
+          - config: smartsovol-release.yaml
+            chip: ESP32-S3
+            cache: esp32s3
+            substitutions: -s board esp32-s3-devkitc-1 -s sda_pin GPIO8 -s scl_pin GPIO9 -s adopt_file smartsovol-adopt-s3.yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Each YAML embeds the dryer firmware: build it here instead of waiting
+      # for the dryer-firmware job.
+      - uses: ./.github/actions/arm-toolchain
+      - run: make -C firmware/hc32 app
+      - uses: ./.github/actions/esphome
+        with:
+          cache-key: ${{ matrix.cache }}
+      # Throwaway: only the release workflow holds the real key.
+      - name: Throwaway OTA signing key
+        run: openssl genrsa -out esphome/ota-signing-key.pem 3072
+      - name: Compile
+        working-directory: esphome
+        env:
+          SUBSTITUTIONS: ${{ matrix.substitutions }}
+        run: |
+          # shellcheck disable=SC2086  # one -s argument per word
+          esphome $SUBSTITUTIONS compile ${{ matrix.config }}
+
+  moonraker:
+    name: Moonraker component
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Arksine/moonraker
+          ref: v0.9.3
+          path: .moonraker
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install pytest tornado importlib_metadata
+      - run: python -m pytest moonraker/test_smartsovol.py
+        env:
+          MOONRAKER_PATH: ${{ github.workspace }}/.moonraker
+
+  tools:
+    name: ISP flasher and release tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/isp/requirements.txt
+      - run: python -m unittest
+        working-directory: tools/isp
+      - run: python -m unittest discover -s tools/release
+      # The versions in the tree agree, so a release tag only has to match them.
+      - run: python tools/release/release.py check

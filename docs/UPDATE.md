@@ -45,13 +45,15 @@ Counted from the compiled bootloader (`hal_delay_us`, `src/bus.c`):
 - An exchange is 1,090 `pause_bus()` calls: write 16 bytes (start 4,
   17 bytes × 27, stop 4 = 467) plus read 28 bytes (start 4, address 27,
   28 × 21, stop 4 = 623).
-- Each nominal 10 µs pause takes about 320 cycles, about 80 µs: a
-  `__udivsi3` call to work out the loop count, then 10 × 24 cycles.
+- Each nominal 10 µs pause takes about 55 cycles, about 14 µs (4 cycles
+  per µs plus the call).
 - Pin changes add about 20 ms: 254 `pin_cfg` calls of about 165 cycles and
   836 `write_pin` calls of about 45.
 
-So an exchange takes about 110 ms and a loop about 130 ms, more if the
-bridge stretches the clock. `SH01_BOOT_KEY_GAP_MS` (300 ms) sits well above
+So an exchange takes about 35 ms and a loop about 55 ms (estimated; before
+`hal_delay_us` lost its division they were 110 and 130 ms, which matched
+the ~120 ms per chunk measured on a dryer), more if the bridge stretches
+the clock. `SH01_BOOT_KEY_GAP_MS` (300 ms) sits well above
 that, so only a stall gets there.
 
 During the prompt each sample of M moves one state machine
@@ -69,14 +71,15 @@ FAILED report that returns to the prompt.
 | HOLDING | M down, `SH01B_HOLD_MS` since it began | UNARMED; take this exchange's `HEADER` if valid |
 
 UNARMED covers both the prompt's start, when a key may already be held,
-and a hold that is spent. At 130 ms a release is seen on two samples in a
+and a hold that is spent. At 55 ms a release is seen on two samples in a
 row. Contact bounce lasts under 30 ms, so a sample rarely lands in it, and
 when one does the hold ends and the person holds again: never a false
 approval, at worst a retry. A hold is seen to last 2 s within about
-2.26 s of pressing; a press shorter than 2 s never approves. Power or up
+2.1 s of pressing; a press shorter than 2 s never approves. Power or up
 cancels to a valid app before M is looked at; in recovery they are
 ignored and M's state machine goes on. `firmware/hc32/tests/test_boot.c`
-runs the bootloader with 110 ms exchanges, through split presses, a late
+runs the bootloader with 110 ms exchanges (the slower, pre-fix rate, so
+every margin above holds with room to spare), through split presses, a late
 offer, single stalls, and stalls just under and just over the gap limit.
 
 ## Kept RAM

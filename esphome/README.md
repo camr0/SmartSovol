@@ -33,11 +33,11 @@ and power the ESP32 separately:
 | Board | `board` | `sda_pin` | `scl_pin` |
 |---|---|---|---|
 | ESP32-C3 Super Mini (default) | `esp32-c3-devkitm-1` | GPIO0 | GPIO1 |
-| classic ESP32 devkit | `esp32dev` | GPIO21 | GPIO22 |
 | ESP32-S3 devkit | `esp32-s3-devkitc-1` | GPIO8 | GPIO9 |
 
-On other pins, avoid GPIO 6–11 on the classic ESP32 (flash) and strapping pins
-(C3: 2, 8, 9).
+The classic ESP32 (`esp32dev`) is not supported: its I2C slave can't stretch the
+clock, which the bridge needs to hand the dryer a fresh command on each read.
+On other pins, avoid strapping pins (C3: 2, 8, 9; S3: 0, 3, 45, 46).
 
 ## Set up and flash
 
@@ -52,7 +52,7 @@ esphome run smartsovol.yaml             # first time over USB, later over Wi-Fi
 For another board, edit the `substitutions` in `smartsovol.yaml`, or pass them:
 
 ```sh
-esphome -s board esp32dev -s sda_pin GPIO21 -s scl_pin GPIO22 run smartsovol.yaml
+esphome -s board esp32-s3-devkitc-1 -s sda_pin GPIO8 -s scl_pin GPIO9 run smartsovol.yaml
 ```
 
 Without a checkout (for example in the ESPHome add-on), copy `smartsovol.yaml`,
@@ -225,10 +225,6 @@ no framework dependencies; `dryer_bus.cpp` explains the I2C slave.
 
 ## Still to verify on hardware
 
-- The I2C slave with the HC32 as master: that each read returns a valid frame,
-  including right after the status write, and that commands are acked.
-- That disabling clock stretching on C3/S3 behaves (the preload relies on the TX FIFO alone).
-- TX FIFO reset on the classic ESP32.
+- The S3 (only the C3 has been tested on a dryer).
 - That the bus stays healthy for the AHT20 while the ESP32 boots, reboots and updates,
   and during flash writes (profile changes, OTA).
-- The setup network, improv, mDNS, OTA and Home Assistant adoption.

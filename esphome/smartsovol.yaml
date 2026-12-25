@@ -3,8 +3,7 @@
 #   cp secrets.example.yaml secrets.yaml   # then edit it
 #   esphome run smartsovol.yaml
 #
-# Other boards (override the substitutions, or edit them here):
-#   ESP32 devkit:    board esp32dev,           sda_pin GPIO21, scl_pin GPIO22
+# Other boards (override the substitutions, or edit them here; not the classic ESP32):
 #   ESP32-S3 devkit: board esp32-s3-devkitc-1, sda_pin GPIO8,  scl_pin GPIO9
 substitutions:
   board: esp32-c3-devkitm-1 # ESP32-C3 Super Mini

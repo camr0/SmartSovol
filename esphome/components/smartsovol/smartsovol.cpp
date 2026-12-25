@@ -13,10 +13,6 @@ namespace esphome::smartsovol {
 
 static const char *const TAG = "smartsovol";
 
-static constexpr uint32_t SETTLE_MS = 20;  // after a status frame: the read is over
-// Online, the next exchange is at least SH01R_POLL_MS after the last one (backoff
-// only delays it), so stop loading this long before it could start.
-static constexpr uint32_t GUARD_MS = 200;
 static constexpr TickType_t TASK_PERIOD = pdMS_TO_TICKS(10);
 
 // Publish only on change: these are called every loop.
@@ -90,8 +86,6 @@ void SmartSovol::linkTask(void *arg) {
             ESP_LOGW(TAG, "I2C bus not idle or slave init failed, retrying every second");
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
-    uint8_t loaded[SH01R_CMD_LEN] = {};
-    bool reload = true;
     for (;;) {
         RxFrame rx;
         if (self->bus_.receive(rx, TASK_PERIOD)) {
@@ -99,29 +93,15 @@ void SmartSovol::linkTask(void *arg) {
             // Read the clock under the lock: a time older than a command's
             // sentMs would wrap around and expire it at once.
             self->link_.receive(rx.data, rx.len, millis());
-            reload = true;
         }
         uint8_t frame[SH01R_CMD_LEN];
-        bool online;
         {
             LockGuard lock(self->mutex_);
-            const uint32_t now = millis();
-            self->link_.tick(now);
-            online = self->link_.online(now);
+            self->link_.tick(millis());
             self->link_.commandFrame(frame);
         }
-        if (!reload && !self->bus_.txEmpty() && memcmp(frame, loaded, sizeof frame) == 0)
-            continue;
-        // Don't touch the FIFO while a transfer may be using it. Offline there is
-        // no schedule to go by.
-        const uint32_t last_rx = self->bus_.lastRxMs();  // read before the clock
-        const uint32_t since_rx = millis() - last_rx;
-        if (since_rx < SETTLE_MS || (online && since_rx > SH01R_POLL_MS - GUARD_MS))
-            continue;
-        if (self->bus_.preload(frame)) {
-            reload = false;
-            memcpy(loaded, frame, sizeof frame);
-        }
+        self->bus_.setCommand(frame);
+        self->bus_.releaseStuckClock();
     }
 }
 

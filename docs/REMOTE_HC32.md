@@ -139,8 +139,8 @@ To verify on the dryer:
 
 1. Exchange duration on a scope (38 bytes on the wire, unmeasured; likely tens of ms),
    and that buttons, beeps and display still feel normal.
-2. Status and acks arrive reliably. The ESP32 disables clock stretching, so the
-   500-poll budget is only a guard.
+2. Status and acks arrive reliably. The ESP32 stretches SCL only while its
+   interrupt loads the command, well inside the 500-poll budget.
 3. An **unpowered** ESP32 left on SDA/SCL does not pull the bus low. If it did,
    the chamber sensors would fail and heating would stop.
 4. No E6 with the ESP32 connected, absent, and reset mid-transfer.

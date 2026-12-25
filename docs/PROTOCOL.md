@@ -13,7 +13,7 @@ Byte layouts and constants live in [`protocol/sh01_remote.h`](../protocol/sh01_r
 1. HC32 **writes** a 26-byte status frame to 0x2C.
 2. HC32 **reads** a 10-byte command frame from 0x2C.
 
-Both are plain transfers: no register address byte. The ESP32 keeps the current command frame preloaded in its slave TX buffer at all times, so it never has to compute a reply inside the read. That way the link doesn't depend on clock stretching working.
+Both are plain transfers: no register address byte. When the HC32 addresses the ESP32 for a read, the ESP32 stretches SCL, loads the current command frame in its I2C interrupt and releases SCL (microseconds). It never holds SCL longer than about 1 ms; the HC32's per-bit stretch limit is about 1 ms. Loading the frame ahead of time was tried and fails on the C3: the frame arrives shifted.
 
 ## Boot session
 

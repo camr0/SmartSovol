@@ -23,20 +23,20 @@ public:
     bool begin(int sda, int scl);
     // Waits for the dryer to finish a write.
     bool receive(RxFrame &frame, TickType_t wait);
-    // Replaces whatever is in the TX FIFO, for the next read. False, and the
-    // FIFO untouched, if the bus is busy.
-    bool preload(const uint8_t (&command)[SH01R_CMD_LEN]);
-    bool txEmpty() const;
-    // millis() at the end of the latest write.
-    uint32_t lastRxMs() const { return lastRxMs_; }
+    // The frame the dryer gets on its next read.
+    void setCommand(const uint8_t (&command)[SH01R_CMD_LEN]);
+    // Releases SCL if we have held it for about a millisecond. Call often.
+    void releaseStuckClock();
 
 private:
     static bool onReceive(i2c_slave_dev_handle_t dev, const i2c_slave_rx_done_event_data_t *event, void *arg);
+    static bool onRequest(i2c_slave_dev_handle_t dev, const i2c_slave_request_event_data_t *event, void *arg);
 
     i2c_slave_dev_handle_t dev_{nullptr};
     QueueHandle_t queue_{nullptr};
-    volatile uint32_t lastRxMs_{0};
-    portMUX_TYPE txMux_ = portMUX_INITIALIZER_UNLOCKED;
+    int scl_{-1};
+    uint8_t command_[SH01R_CMD_LEN]{};  // guarded by commandMux_
+    portMUX_TYPE commandMux_ = portMUX_INITIALIZER_UNLOCKED;
 };
 
 }  // namespace esphome::smartsovol

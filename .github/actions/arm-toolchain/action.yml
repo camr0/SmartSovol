@@ -1,0 +1,24 @@
+name: Arm GNU toolchain
+description: >-
+  Arm GNU Toolchain 15.3.rel1 for arm-none-eabi, unpacked under
+  ~/.local/toolchains where firmware/hc32/Makefile looks for it.
+runs:
+  using: composite
+  steps:
+    - name: Cache the toolchain
+      id: cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.local/toolchains/arm-gnu-toolchain-15.3.rel1-x86_64-arm-none-eabi
+        key: arm-gnu-toolchain-15.3.rel1-x86_64-${{ runner.os }}
+    - name: Download and check it
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        name=arm-gnu-toolchain-15.3.rel1-x86_64-arm-none-eabi.tar.xz
+        curl -fsSL -o "$RUNNER_TEMP/$name" \
+          "https://gitlab.arm.com/api/v4/projects/tooling%2Fgnu-toolchains-for-arm/packages/generic/gnu-toolchain/15.3.rel1/$name"
+        echo "563bebb2b97d53382b956d6ee1fe61e2cae26699901417234a37df505ef9b5fa  $RUNNER_TEMP/$name" | sha256sum -c -
+        mkdir -p ~/.local/toolchains
+        tar -xJf "$RUNNER_TEMP/$name" -C ~/.local/toolchains

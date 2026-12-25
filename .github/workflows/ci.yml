@@ -1,0 +1,104 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dryer-firmware:
+    name: Dryer firmware (HC32 build and host tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/arm-toolchain
+      - run: make -C firmware/hc32 clean all test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dryer-firmware
+          if-no-files-found: error
+          path: |
+            firmware/hc32/build/sovol_sh01_app.bin
+            firmware/hc32/build/sovol_sh01_boot.bin
+            firmware/hc32/build/sovol_sh01_full.bin
+
+  bridge-tests:
+    name: Bridge host tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('esphome/test/platformio.ini') }}
+      - run: pip install platformio
+      - run: pio test -d esphome/test
+
+  esphome:
+    name: ESPHome ${{ matrix.config }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [smartsovol.yaml, smartsovol-release.yaml]
+    steps:
+      - uses: actions/checkout@v7
+      # Each YAML embeds the dryer firmware: build it here instead of waiting
+      # for the dryer-firmware job.
+      - uses: ./.github/actions/arm-toolchain
+      - run: make -C firmware/hc32 app
+      - uses: ./.github/actions/esphome
+        with:
+          cache-key: esp32c3
+      # Throwaway: only the release workflow holds the real key.
+      - name: Throwaway OTA signing key
+        run: openssl genrsa -out esphome/ota-signing-key.pem 3072
+      - run: esphome compile ${{ matrix.config }}
+        working-directory: esphome
+
+  moonraker:
+    name: Moonraker component
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: Arksine/moonraker
+          ref: v0.9.3
+          path: .moonraker
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install pytest tornado importlib_metadata
+      - run: python -m pytest moonraker/test_smartsovol.py
+        env:
+          MOONRAKER_PATH: ${{ github.workspace }}/.moonraker
+
+  tools:
+    name: ISP flasher and release tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/isp/requirements.txt
+      - run: python -m unittest
+        working-directory: tools/isp
+      - run: python -m unittest discover -s tools/release
+      # The versions in the tree agree, so a release tag only has to match them.
+      - run: python tools/release/release.py check

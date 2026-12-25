@@ -43,11 +43,19 @@ On other pins, avoid strapping pins (C3: 2, 8, 9; S3: 0, 3, 45, 46).
 
 You need ESPHome 2026.12.2 or newer (`pip install esphome`, or the ESPHome add-on).
 
+The bridge carries the dryer's firmware (see [Dryer firmware updates](#dryer-firmware-updates)),
+so build the HC32 application first. It needs the Arm GNU toolchain under
+`~/.local/toolchains`; on macOS use `/usr/bin/make`:
+
 ```sh
+make -C firmware/hc32 app               # from the repo root: build/sovol_sh01_app.bin
 cd esphome
 cp secrets.example.yaml secrets.yaml    # then change every value
 esphome run smartsovol.yaml             # first time over USB, later over Wi-Fi
 ```
+
+To build the bridge without dryer firmware, delete the `dryer_firmware_file`
+lines from `smartsovol.yaml`.
 
 For another board, edit the `substitutions` in `smartsovol.yaml`, or pass them:
 
@@ -58,17 +66,22 @@ esphome -s board esp32-s3-devkitc-1 -s sda_pin GPIO8 -s scl_pin GPIO9 run smarts
 Without a checkout (for example in the ESPHome add-on), copy `smartsovol.yaml`,
 replace the `local` source with the `github://` one shown in it, and add the
 secrets. The source clones the whole repository; the component needs
-`protocol/sh01_remote.h` from it.
+`protocol/sh01_remote.h` from it. Point `dryer_firmware_file` at a copy of
+`sovol_sh01_app.bin` next to your YAML, or delete those lines.
 
-The component takes only the two pins:
+The component takes the two pins and, optionally, the dryer firmware to offer
+(a path relative to the YAML file):
 
 ```yaml
 smartsovol:
   sda: GPIO0
   scl: GPIO1
+  dryer_firmware_file: ../firmware/hc32/build/sovol_sh01_app.bin
 ```
 
-It creates every entity itself. It uses I2C controller 0 as a slave, so it can't
+It creates every entity itself. The build fails with a message if the firmware
+file is missing, larger than 22016 bytes, or isn't a SmartSovol application
+(no `SSFW` info at offset 0xC0). It uses I2C controller 0 as a slave, so it can't
 be combined with ESPHome's `i2c:`.
 
 ## Wi-Fi
@@ -99,12 +112,17 @@ it and enter `api_encryption_key`. No MQTT broker is needed.
 | Target temperature | number | the dryer's setting, 40–70 °C. Works while drying |
 | Fan speed | number | the dryer's setting, 10–100 %. Works while drying |
 | Remaining time | number | 1–5760 min. Works while drying |
-| State | text sensor | `off` `standby` `drying` `finished` `fault`, or `offline` |
+| State | text sensor | `off` `standby` `drying` `finished` `fault`, `updating`, or `offline` |
 | Last command | text sensor | `<n> <op> <outcome>`, see below |
 | Chamber temperature, Humidity | sensor | unknown when the dryer has no reading |
 | Total time, Error code, Plate NTC | sensor | minutes; E-code; raw ADC mean |
 | Dryer online, Heater, Fan running | binary sensor | |
 | Dryer firmware | text sensor | `<major>.<minor>` |
+| Update dryer firmware | button | starts an update, see below. Only with `dryer_firmware_file` |
+| Dryer update code | text | the 4-digit code the dryer shows |
+| Cancel dryer update | button | |
+| Dryer update | text sensor | progress, see below |
+| Bundled dryer firmware | text sensor | `<major>.<minor>` this bridge would install |
 
 The dryer is **offline** after 10 s without a status frame. Values then become
 unknown, but `Drying` keeps its last state: losing the link doesn't stop a cycle.
@@ -132,8 +150,47 @@ is `start`, `stop`, `set_temp`, `set_fan` or `set_remaining`.
 | `unknown` | no answer, so it may or may not have run. A late answer replaces it |
 | `offline` | refused: no status from the dryer |
 | `busy` | refused: another command is still pending |
+| `updating` | refused: the dryer is being updated |
 
 The text is empty until the first attempt.
+
+## Dryer firmware updates
+
+The bridge carries one HC32 application build (`Bundled dryer firmware`).
+Updating the bridge over Wi-Fi therefore brings new dryer firmware with it; it
+is installed only when you ask. The design is in [../docs/UPDATE.md](../docs/UPDATE.md).
+The dryer needs the SmartSovol bootloader, installed once over USB
+(`make full`, see that document).
+
+1. Stop drying. Press **Update dryer firmware**. `Dryer update` says
+   `waiting for dryer`; the dryer restarts into its bootloader and shows a
+   4-digit code. `State` reads `updating`.
+2. `Dryer update` says `enter the code shown on the dryer (3 tries left)`. Type
+   the code into **Dryer update code**. The code proves that whoever approves
+   the update can see the dryer; it never leaves the dryer.
+3. A wrong code costs a try and the dryer shows a new one. After 3 wrong codes,
+   or 2 minutes without the right one, the dryer goes back to its old firmware.
+4. `flashing NN%` while the image is written (well under a minute), then
+   `done, now <version>`, and the dryer starts the new firmware.
+
+| Dryer update | meaning |
+|---|---|
+| `idle` | nothing asked since the bridge started |
+| `waiting for dryer` | asked; the dryer is restarting into its bootloader |
+| `enter the code shown on the dryer (N tries left)` | type the code |
+| `wrong code, enter the code shown on the dryer (N tries left)` | a new code is shown |
+| `flashing NN%` | writing |
+| `done, now 1.1` | installed and verified |
+| `refused: dryer is drying` | stop the cycle first. Also: `dryer offline`, `dryer has a fault`, `dryer firmware can't update`, `another command is pending` |
+| `failed: <reason>` | `wrong code too many times`, `timed out`, `dryer rejected the image`, `flash error`, `image check (CRC) failed`, `cancelled`, `dryer did not enter update mode`, `lost contact with the dryer` |
+
+After a failure the dryer runs its old firmware if that is still intact;
+otherwise it stays in its bootloader and shows a new code, so an update can be
+retried at any time. While the dryer is in its bootloader, the other commands
+are refused with `updating` and its readings are unknown.
+
+If the bridge restarts mid-update, it picks up where the dryer is: enter the
+code if one is shown, or it continues sending the image.
 
 ## REST API
 
@@ -152,6 +209,9 @@ addressed by **name**, case-sensitive, with spaces as `%20`.
 | `/text_sensor/State` |
 | `/text_sensor/Last%20command` |
 | `/text_sensor/Dryer%20firmware` |
+| `/text_sensor/Dryer%20update` |
+| `/text_sensor/Bundled%20dryer%20firmware` |
+| `/text/Dryer%20update%20code` |
 | `/sensor/Chamber%20temperature` |
 | `/sensor/Humidity` |
 | `/sensor/Total%20time` |
@@ -172,6 +232,9 @@ addressed by **name**, case-sensitive, with spaces as `%20`.
 | `/number/Target%20temperature/set?value=60` |
 | `/number/Fan%20speed/set?value=70` |
 | `/number/Remaining%20time/set?value=90` |
+| `/button/Update%20dryer%20firmware/press` |
+| `/text/Dryer%20update%20code/set?value=1234` |
+| `/button/Cancel%20dryer%20update/press` |
 
 ```sh
 H=http://smartsovol.local
@@ -202,7 +265,9 @@ curl -u $A $H/text_sensor/Last%20command
 ## Security
 
 - Anyone with the web password, the API key or the OTA password can start the
-  heater or replace the firmware. The dryer's own safety cutoffs still apply.
+  heater or replace the bridge firmware. The dryer's own safety cutoffs still apply.
+- Replacing the dryer firmware also needs the code shown on the dryer's display.
+  [../docs/UPDATE.md](../docs/UPDATE.md) says what that does and doesn't protect.
 - The web server is plain HTTP with basic auth: the password can be read by
   anyone who can watch your network. **Don't expose the bridge to the internet.**
 - Browsers' cross-origin requests are refused.
@@ -217,14 +282,25 @@ curl -u $A $H/text_sensor/Last%20command
 ## Development
 
 ```sh
-pio test -d esphome/test      # from the repo root: host tests (link state machine, command log)
+pio test -d esphome/test      # from the repo root: host tests (link, command log, update)
 ```
 
-`components/smartsovol/` holds the component. `dryer_link` and `command_log` have
-no framework dependencies; `dryer_bus.cpp` explains the I2C slave.
+`components/smartsovol/` holds the component. `dryer_link`, `dryer_update` and
+`command_log` have no framework dependencies; `dryer_bus.cpp` explains the I2C slave.
+
+To build without the HC32 toolchain, use a stand-in image (random bytes with a
+valid info block; never install it on a dryer):
+
+```sh
+python3 esphome/test/make_fixture_image.py esphome/test/fixture_app.bin
+cd esphome && esphome -s dryer_firmware_file test/fixture_app.bin compile smartsovol.yaml
+```
 
 ## Still to verify on hardware
 
 - The S3 (only the C3 has been tested on a dryer).
 - That the bus stays healthy for the AHT20 while the ESP32 boots, reboots and updates,
   and during flash writes (profile changes, OTA).
+- The whole dryer firmware update: the bootloader's 2 ms polls, the 28-byte
+  replies, and that the code reply goes out exactly once (it relies on the
+  slave's R/W bit at address match).

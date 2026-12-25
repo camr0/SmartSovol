@@ -143,8 +143,10 @@ take the API key at runtime. So:
   project's RSA-3072 release key, whichever way it arrives. There is no OTA
   port. The only other way to upload firmware over Wi-Fi is the setup
   network's page, and only while that network is up (see below). Anyone who
-  holds the release key (a GitHub Actions secret of this repository, in its
-  `release` environment) can sign images.
+  holds the release key can sign images. It is a secret of this repository's
+  `release` environment, which admits only `v*` tags, so only a tag build
+  signs with it; a manual run of the release workflow signs with a throwaway
+  key. Setup: [Release setup](../README.md#release-setup).
 - **No going back over Wi-Fi.** The bridge refuses a signed image older than
   the one it runs (`enable_ota_downgrade_protection`), so nobody can put back
   an old release with a fixed bug. Reinstalling the same release still works.

@@ -140,6 +140,32 @@ configs), the Moonraker component and the tools
 ([CI](.github/workflows/ci.yml)). A `vX.Y.Z` tag publishes a release
 ([release workflow](.github/workflows/release.yml)).
 
+## Release setup
+
+Once, by the repository owner:
+
+1. **Signing key.** Create it with `openssl genrsa -out ota-signing-key.pem 3072`
+   and keep an offline backup: without it, every prebuilt bridge needs a USB
+   reflash.
+2. **`release` environment.** In *Settings → Environments*, create `release`.
+   Under *Deployment branches and tags*, choose *Selected branches and tags*
+   and add the tag rule `v*`. Add the key there as the environment secret
+   `OTA_SIGNING_KEY`, not as a repository secret. Only the tag build's
+   *Bridge image* job can then read it. Manual runs of the release workflow,
+   from any branch, are dry runs that sign with a throwaway key.
+3. **Pages.** Set *Settings → Pages → Source* to *GitHub Actions*. GitHub
+   creates the `github-pages` environment, which admits only the default
+   branch. Add the tag rule `v*` to it as well, or the deploy fails. The
+   release workflow checks this and says so. Pages needs the repository to be
+   public on the free plan.
+4. Optional: a tag ruleset so only you can create `v*` tags. Anyone who can
+   push such a tag can run a build with the key.
+
+To release, set `smartsovol_version` in `esphome/packages/smartsovol.yaml`,
+add its `CHANGELOG.md` entry, run `python3 tools/release/release.py check`,
+and push the tag `vX.Y.Z`. To refresh a release after fixing a setting,
+re-run its workflow.
+
 ## Credits
 
 - [reziarlleh/Sovol_SH01mod](https://github.com/reziarlleh/Sovol_SH01mod), the

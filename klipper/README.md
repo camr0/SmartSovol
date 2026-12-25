@@ -35,7 +35,7 @@ password: <web_server password>
 
 If the Pi can't resolve `smartsovol.local`, replace it with the bridge's IP everywhere in the snippet.
 
-The snippet also turns on updates from Mainsail (`[update_manager smartsovol]`). They follow the tagged releases. If you cloned somewhere other than `~/SmartSovol`, change its `path`.
+The snippet also turns on updates from Mainsail (`[update_manager smartsovol]`). They follow the tagged releases, so Mainsail has nothing to offer until the first `v*` tag exists. If you cloned somewhere other than `~/SmartSovol`, change its `path`.
 
 ## 3. Klipper
 

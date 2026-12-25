@@ -151,6 +151,7 @@ is `start`, `stop`, `set_temp`, `set_fan` or `set_remaining`.
 | `offline` | refused: no status from the dryer |
 | `busy` | refused: another command is still pending |
 | `updating` | refused: the dryer is being updated |
+| `locked` | update refused: too many wrong codes; power-cycle the dryer |
 
 The text is empty until the first attempt.
 
@@ -168,8 +169,11 @@ The dryer needs the SmartSovol bootloader, installed once over USB
 2. `Dryer update` says `enter the code shown on the dryer (3 tries left)`. Type
    the code into **Dryer update code**. The code proves that whoever approves
    the update can see the dryer; it never leaves the dryer.
-3. A wrong code costs a try and the dryer shows a new one. After 3 wrong codes,
-   or 2 minutes without the right one, the dryer goes back to its old firmware.
+3. A wrong code costs a try and the dryer shows a new one. You can type a code
+   as soon as it appears; the bridge holds it until the dryer has shown it for
+   3 s. After 2 minutes without the right one the dryer goes back to its old
+   firmware. After 3 wrong codes it does too, and refuses further updates until
+   it is power-cycled: unplug it for a few seconds.
 4. `flashing NN%` while the image is written (well under a minute), then
    `done, now <version>`, and the dryer starts the new firmware.
 
@@ -182,11 +186,18 @@ The dryer needs the SmartSovol bootloader, installed once over USB
 | `flashing NN%` | writing |
 | `done, now 1.1` | installed and verified |
 | `refused: dryer is drying` | stop the cycle first. Also: `dryer offline`, `dryer has a fault`, `dryer firmware can't update`, `another command is pending` |
-| `failed: <reason>` | `wrong code too many times`, `timed out`, `dryer rejected the image`, `flash error`, `image check (CRC) failed`, `cancelled`, `dryer did not enter update mode`, `lost contact with the dryer` |
+| `refused: too many wrong codes, power-cycle the dryer to try again` | locked out after 3 wrong codes |
+| `failed: <reason>` | `wrong code too many times, power-cycle the dryer to try again`, `timed out`, `dryer rejected the image`, `flash error`, `image check (CRC) failed`, `cancelled`, `dryer did not enter update mode`, `lost contact with the dryer` |
 
 After a failure the dryer runs its old firmware if that is still intact;
 otherwise it stays in its bootloader and shows a new code, so an update can be
-retried at any time. While the dryer is in its bootloader, the other commands
+retried at any time. After 3 wrong codes it shows `LoC` instead and issues no
+code until it is power-cycled.
+
+**Cancel dryer update** ends an update at any point, also while the dryer is
+still restarting into its bootloader. Before the code is accepted the dryer
+keeps its old firmware; while flashing, the old firmware is already erased and
+the dryer waits in its bootloader with a new code. While the dryer is in its bootloader, the other commands
 are refused with `updating` and its readings are unknown.
 
 If the bridge restarts mid-update, it picks up where the dryer is: enter the

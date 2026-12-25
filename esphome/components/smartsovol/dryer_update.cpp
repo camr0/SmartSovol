@@ -21,6 +21,7 @@ const char *failureText(UpdateFailure f) {
         case UpdateFailure::Flash: return "failed: flash error";
         case UpdateFailure::Crc: return "failed: image check (CRC) failed";
         case UpdateFailure::Aborted: return "failed: cancelled";
+        case UpdateFailure::Entropy: return "failed: dryer could not make a random code";
         default: return "failed";
     }
 }
@@ -33,6 +34,7 @@ UpdateFailure bootFailure(uint8_t reason) {
         case SH01B_FAIL_FLASH: return UpdateFailure::Flash;
         case SH01B_FAIL_CRC: return UpdateFailure::Crc;
         case SH01B_FAIL_ABORTED: return UpdateFailure::Aborted;
+        case SH01B_FAIL_ENTROPY: return UpdateFailure::Entropy;
         default: return UpdateFailure::BootOther;
     }
 }

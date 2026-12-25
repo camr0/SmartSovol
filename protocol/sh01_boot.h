@@ -83,10 +83,11 @@ typedef enum {
     SH01B_FAIL_NONE     = 0,
     SH01B_FAIL_CODE     = 1, /* out of tries: locked until a power cycle */
     SH01B_FAIL_TIMEOUT  = 2, /* no code, or no data progress, in time */
-    SH01B_FAIL_HEADER   = 3, /* image length/version unacceptable */
+    SH01B_FAIL_HEADER   = 3, /* bad length, or not a SmartSovol app (version not checked) */
     SH01B_FAIL_FLASH    = 4, /* erase/program/readback error */
     SH01B_FAIL_CRC      = 5, /* written image does not match its CRC-32 */
-    SH01B_FAIL_ABORTED  = 6  /* the bridge sent ABORT */
+    SH01B_FAIL_ABORTED  = 6, /* the bridge sent ABORT, or a panel key was pressed */
+    SH01B_FAIL_ENTROPY  = 7  /* the noise check at boot failed: no codes until a reset */
 } sh01b_fail_t;
 
 #define SH01B_FLAG_APP_VALID 0x01u /* a valid app is (still) installed */

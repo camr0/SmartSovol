@@ -15,6 +15,9 @@
 #define SH01_BOOT_REPORT_MS 1000u
 
 typedef enum { BOOT_STAY, BOOT_START_APP } boot_next_t;
+/* What a random number is for; each use hashes the pool differently, so a
+ * session on the bus says nothing about the codes. */
+typedef enum { BOOT_RANDOM_SESSION = 1, BOOT_RANDOM_CODE = 2 } boot_random_t;
 
 typedef struct {
     sh01b_status_t status;       /* state, detail, want_offset, ... as sent */
@@ -41,10 +44,13 @@ bool boot_port_erase(uint32_t page);
 bool boot_port_program(uint32_t address, uint32_t word);
 /* Write the status frame, then read a reply frame. False on any bus error. */
 bool boot_port_exchange(const uint8_t status[SH01B_STATUS_LEN], uint8_t reply[SH01B_REPLY_LEN]);
-uint32_t boot_port_random(void);
+uint32_t boot_port_random(boot_random_t use);
+/* The noise sources passed their check at boot; false: issue no codes. */
+bool boot_port_entropy_ok(void);
 void boot_port_show_code(const uint8_t code[SH01B_CODE_LEN]);
 void boot_port_show_progress(uint8_t percent);
-/* NONE: done. SH01B_FAIL_CODE: locked out. Anything else: failed. */
+/* NONE: done. SH01B_FAIL_CODE: locked out. SH01B_FAIL_ENTROPY: no codes.
+ * Anything else: failed. */
 void boot_port_show_result(sh01b_fail_t fail);
 /* Wrong codes since power-up, kept in RAM through resets (SH01B_MISSES_ADDR). */
 uint32_t boot_port_misses(void);

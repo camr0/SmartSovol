@@ -41,7 +41,7 @@ static bool image_plausible(uint32_t length) {
 static void new_code(boot_t *b, uint32_t now) {
     for (;;) {
         /* 14 bits, rejecting 10000..16383, keeps every code equally likely. */
-        uint32_t r = boot_port_random() & 0x3FFFu;
+        uint32_t r = boot_port_random(BOOT_RANDOM_CODE) & 0x3FFFu;
         if (r >= 10000u)
             continue;
         for (unsigned i = SH01B_CODE_LEN; i--; r /= 10u)
@@ -79,12 +79,14 @@ static void finish(boot_t *b, uint32_t now, sh01b_fail_t fail) {
 void boot_begin(boot_t *b, uint32_t now) {
     *b = (boot_t){0};
     while (!b->status.session)
-        b->status.session = (uint16_t)boot_port_random();
+        b->status.session = (uint16_t)boot_port_random(BOOT_RANDOM_SESSION);
     b->status.boot_major = SH01_BOOT_MAJOR;
     b->status.boot_minor = SH01_BOOT_MINOR;
     b->status.flags = boot_app_valid() ? SH01B_FLAG_APP_VALID : 0u;
     if (boot_locked())
         finish(b, now, SH01B_FAIL_CODE);
+    else if (!boot_port_entropy_ok())
+        finish(b, now, SH01B_FAIL_ENTROPY);
     else
         wait_for_code(b, now);
 }
@@ -200,9 +202,9 @@ boot_next_t boot_step(boot_t *b, uint32_t now) {
             break;
         if (b->status.flags & SH01B_FLAG_APP_VALID)
             return BOOT_START_APP;
-        /* Recovery: nothing else to start. Locked out: no code until a power
-         * cycle, FAILED/CODE reported meanwhile. */
-        if (!boot_locked())
+        /* Recovery: nothing else to start. Locked out, or no noise for codes:
+         * no code until a power cycle or reset, FAILED reported meanwhile. */
+        if (!boot_locked() && b->status.detail != SH01B_FAIL_ENTROPY)
             wait_for_code(b, now);
         break;
     }

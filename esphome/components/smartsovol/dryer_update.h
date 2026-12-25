@@ -48,6 +48,7 @@ enum class UpdateFailure : uint8_t {
     Flash,
     Crc,
     Aborted,
+    Entropy,
     BootOther     // a reason this bridge doesn't know
 };
 

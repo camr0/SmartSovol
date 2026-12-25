@@ -24,23 +24,56 @@ static uint32_t millis(void) {
     return ms;
 }
 
-/* ---- Randomness: plate-ADC noise and SysTick phase at bus and ADC events,
- * folded into a pool. No hardware RNG on this part. ---- */
-static uint32_t pool;
+/* ---- Randomness. No hardware RNG on this part, so two sources are folded
+ * into a pool: the core clock cycles (SysTick) across WDT counter ticks, the
+ * WDT running on its own ~10 kHz RC oscillator, and plate-ADC noise when a
+ * reading succeeds. The grace samples both; the WDT timing must vary or no
+ * code is issued. ---- */
+#define WDT_TICKS 4u
+#define WDT_STUCK_SPINS 20000u /* several ms without a WDT tick: not running */
+#define NOISE_MIN_VALUES 8u    /* distinct low nibbles of the WDT timing, of 16 */
+static uint32_t pool, nibbles;
 static void stir(uint32_t value) {
     pool = (pool ^ value) * 0x01000193u;
     pool ^= pool >> 13;
 }
-static void stir_adc(void) {
-    uint16_t adc = 0u;
-    (void)hal_adc(&adc);
-    stir(adc);
-    stir(SysTick->VAL);
+/* SysTick cycles across WDT_TICKS ticks of the WDT counter; 0 if it is stuck. */
+static uint32_t wdt_cycles(void) {
+    uint32_t start = 0u, spins = 0u;
+    uint8_t last = Wdt_ReadWdtValue();
+    for (unsigned edges = 0u; edges <= WDT_TICKS;) {
+        uint8_t count = Wdt_ReadWdtValue();
+        if (count == last) {
+            if (++spins > WDT_STUCK_SPINS)
+                return 0u;
+            continue;
+        }
+        last = count;
+        spins = 0u;
+        if (!edges++)
+            start = SysTick->VAL;
+    }
+    return (start - SysTick->VAL) & 0xFFFFFFu; /* counts down */
 }
-uint32_t boot_port_random(void) {
-    for (unsigned i = 0u; i < 16u; ++i)
-        stir_adc();
-    uint32_t x = pool; /* murmur3 finaliser */
+static void sample(void) {
+    uint32_t cycles = wdt_cycles();
+    uint16_t adc;
+    if (cycles)
+        nibbles |= 1u << (cycles & 15u);
+    stir(cycles);
+    if (hal_adc(&adc))
+        stir(adc);
+}
+bool boot_port_entropy_ok(void) {
+    unsigned values = 0u;
+    for (uint32_t n = nibbles; n; n &= n - 1u)
+        ++values;
+    return values >= NOISE_MIN_VALUES;
+}
+uint32_t boot_port_random(boot_random_t use) {
+    for (unsigned i = 0u; i < 4u; ++i)
+        sample();
+    uint32_t x = pool ^ (uint32_t)use * 0x9E3779B9u; /* then the murmur3 finaliser */
     x ^= x >> 16;
     x *= 0x85EBCA6Bu;
     x ^= x >> 13;
@@ -73,7 +106,10 @@ bool boot_port_key(void) { return hal_key(0u) || hal_key(1u) || hal_key(2u); }
 void boot_port_show_code(const uint8_t code[SH01B_CODE_LEN]) { lcd_digits(code); }
 void boot_port_show_progress(uint8_t percent) { lcd_letter_percent('U', percent); }
 void boot_port_show_result(sh01b_fail_t fail) {
-    lcd_text(fail == SH01B_FAIL_NONE ? "donE" : fail == SH01B_FAIL_CODE ? "LoC" : "FAIL");
+    lcd_text(fail == SH01B_FAIL_NONE      ? "donE"
+             : fail == SH01B_FAIL_CODE    ? "LoC"
+             : fail == SH01B_FAIL_ENTROPY ? "Ent"
+                                          : "FAIL");
 }
 
 static volatile uint32_t *const misses = (volatile uint32_t *)SH01B_MISSES_ADDR;
@@ -123,7 +159,7 @@ int32_t main(void) {
 
     while (millis() < GRACE_MS) {
         Wdt_Feed();
-        stir_adc();
+        sample();
     }
     if (!ready || !hal_lcd_pins_init()) {
         if (boot_app_valid())

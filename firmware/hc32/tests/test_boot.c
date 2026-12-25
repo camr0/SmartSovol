@@ -50,7 +50,10 @@ bool boot_port_program(uint32_t a, uint32_t word) {
         memcpy(&flash[a], &word, 4u);
     return true;
 }
-uint32_t boot_port_random(void) {
+static bool quiet_noise; /* the noise check fails */
+bool boot_port_entropy_ok(void) { return !quiet_noise; }
+uint32_t boot_port_random(boot_random_t use) {
+    (void)use;
     rng ^= rng << 13;
     rng ^= rng >> 17;
     rng ^= rng << 5;
@@ -102,6 +105,7 @@ typedef struct {
     unsigned round_wrong; /* wrong codes per round, then ABORT (or silence); 0 = no rounds */
     bool round_quiet;     /* end a round with silence until the timeout, not ABORT */
     bool key;             /* a panel key is held throughout */
+    bool no_noise;        /* the bootloader's noise check fails */
     /* expected */
     boot_next_t outcome; /* BOOT_STAY: still in recovery when the test gives up */
     uint8_t fail;        /* sh01b_fail_t of the FAILED report, 0 when DONE */
@@ -119,7 +123,7 @@ static bool done_seen, recovered;
 
 static void make_image(uint8_t *p, uint32_t len, bool app) {
     for (uint32_t i = 0u; i < len; ++i)
-        p[i] = (uint8_t)boot_port_random();
+        p[i] = (uint8_t)boot_port_random(BOOT_RANDOM_CODE);
     if (!app)
         return;
     sh01b_put32(p, SH01B_RAM_KEPT);
@@ -213,6 +217,7 @@ static void reset_world(const scenario_t *s, uint32_t seed) {
     have_code = typed = done_shown = failed_shown = lock_shown = done_seen = recovered = power_cut = false;
     misses = s->locked ? SH01B_CODE_TRIES : 0u;
     key_down = s->key;
+    quiet_noise = s->no_noise;
     wrong_typed = round_typed = data_sent = codes_shown = 0u;
     min_tries = SH01B_CODE_TRIES;
     fail_seen = 0u;
@@ -242,26 +247,28 @@ static void check_untouched_outside(void) {
 static void scenarios(void) {
     static const scenario_t rows[] = {
         /* name, installed, wrong, type_ms, repeat, bad_session, reorder, abort, len, crc_xor,
-           foreign, stop_after, round_wrong, round_quiet, key, outcome, fail, new_app, locked */
-        {"happy path", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, BOOT_START_APP, 0, true, false},
-        {"largest image", true, 0, 5000, 0, 0, 0, 0, SH01B_APP_MAX, 0, 0, 0, 0, 0, 0, BOOT_START_APP, 0, true, false},
-        {"recovery install", false, 0, 5000, 0, 0, 0, 0, 4096, 0, 0, 0, 0, 0, 0, BOOT_START_APP, 0, true, false},
-        {"wrong then right", true, 2, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, BOOT_START_APP, 0, true, false},
-        {"bridge repeats wrong code", true, 1, 5000, 1, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, BOOT_START_APP, 0, true, false},
-        {"out of tries", true, 3, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_CODE, false, false},
-        {"out of tries, no app", false, 99, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, BOOT_STAY, SH01B_FAIL_CODE, false, false},
-        {"typed too fast", true, 0, 100, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_TIMEOUT, false, false},
-        {"stale session ignored", true, 0, 5000, 0, 1, 0, 0, 1001, 0, 0, 0, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_TIMEOUT, false, false},
-        {"abort", true, 0, 5000, 0, 0, 0, 1, 1001, 0, 0, 0, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_ABORTED, false, false},
-        {"out of order chunks", true, 0, 5000, 0, 0, 1, 0, 1001, 0, 0, 0, 0, 0, 0, BOOT_START_APP, 0, true, false},
-        {"too long", true, 0, 5000, 0, 0, 0, 0, SH01B_APP_MAX + 1u, 0, 0, 0, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_HEADER, false, false},
-        {"crc mismatch", true, 0, 5000, 0, 0, 0, 0, 1001, 1, 0, 0, 0, 0, 0, BOOT_STAY, SH01B_FAIL_CRC, false, false},
-        {"not a SmartSovol app", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 1, 0, 0, 0, 0, BOOT_STAY, SH01B_FAIL_HEADER, false, false},
-        {"bridge goes quiet", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 20, 0, 0, 0, BOOT_STAY, SH01B_FAIL_TIMEOUT, false, false},
-        {"key pressed, app runs on", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 1, BOOT_START_APP, SH01B_FAIL_ABORTED, false, false},
-        {"key ignored in recovery", false, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 1, BOOT_START_APP, 0, true, false},
-        {"locked, app runs on", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_CODE, false, true},
-        {"locked, no app", false, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, BOOT_STAY, SH01B_FAIL_CODE, false, true},
+           foreign, stop_after, round_wrong, round_quiet, key, no_noise, outcome, fail, new_app, locked */
+        {"happy path", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, 0, BOOT_START_APP, 0, true, false},
+        {"largest image", true, 0, 5000, 0, 0, 0, 0, SH01B_APP_MAX, 0, 0, 0, 0, 0, 0, 0, BOOT_START_APP, 0, true, false},
+        {"recovery install", false, 0, 5000, 0, 0, 0, 0, 4096, 0, 0, 0, 0, 0, 0, 0, BOOT_START_APP, 0, true, false},
+        {"wrong then right", true, 2, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, 0, BOOT_START_APP, 0, true, false},
+        {"bridge repeats wrong code", true, 1, 5000, 1, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, 0, BOOT_START_APP, 0, true, false},
+        {"out of tries", true, 3, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_CODE, false, false},
+        {"out of tries, no app", false, 99, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, 0, BOOT_STAY, SH01B_FAIL_CODE, false, false},
+        {"typed too fast", true, 0, 100, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_TIMEOUT, false, false},
+        {"stale session ignored", true, 0, 5000, 0, 1, 0, 0, 1001, 0, 0, 0, 0, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_TIMEOUT, false, false},
+        {"abort", true, 0, 5000, 0, 0, 0, 1, 1001, 0, 0, 0, 0, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_ABORTED, false, false},
+        {"out of order chunks", true, 0, 5000, 0, 0, 1, 0, 1001, 0, 0, 0, 0, 0, 0, 0, BOOT_START_APP, 0, true, false},
+        {"too long", true, 0, 5000, 0, 0, 0, 0, SH01B_APP_MAX + 1u, 0, 0, 0, 0, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_HEADER, false, false},
+        {"crc mismatch", true, 0, 5000, 0, 0, 0, 0, 1001, 1, 0, 0, 0, 0, 0, 0, BOOT_STAY, SH01B_FAIL_CRC, false, false},
+        {"not a SmartSovol app", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 1, 0, 0, 0, 0, 0, BOOT_STAY, SH01B_FAIL_HEADER, false, false},
+        {"bridge goes quiet", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 20, 0, 0, 0, 0, BOOT_STAY, SH01B_FAIL_TIMEOUT, false, false},
+        {"key pressed, app runs on", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 1, 0, BOOT_START_APP, SH01B_FAIL_ABORTED, false, false},
+        {"key ignored in recovery", false, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 1, 0, BOOT_START_APP, 0, true, false},
+        {"no noise, app runs on", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, 1, BOOT_START_APP, SH01B_FAIL_ENTROPY, false, false},
+        {"no noise, no app", false, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, 1, BOOT_STAY, SH01B_FAIL_ENTROPY, false, false},
+        {"locked, app runs on", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, 0, BOOT_START_APP, SH01B_FAIL_CODE, false, true},
+        {"locked, no app", false, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, 0, BOOT_STAY, SH01B_FAIL_CODE, false, true},
     };
     for (unsigned i = 0u; i < sizeof rows / sizeof rows[0]; ++i) {
         const scenario_t *s = &rows[i];
@@ -271,7 +278,7 @@ static void scenarios(void) {
         CHECK(fail_seen == s->fail && failed_shown == (s->fail != 0u));
         /* Out of tries locks out; only a power cycle (not modelled) unlocks. */
         CHECK(boot_locked() == (s->fail == SH01B_FAIL_CODE) && lock_shown == boot_locked());
-        if (s->locked)
+        if (s->locked || s->no_noise)
             CHECK(codes_shown == 0u);
         CHECK(done_seen == s->new_app && done_shown == s->new_app);
         CHECK(min_tries == (s->wrong >= SH01B_CODE_TRIES ? 1u : SH01B_CODE_TRIES - s->wrong));
@@ -282,8 +289,9 @@ static void scenarios(void) {
             /* Refused before the record was touched: the old app runs on. */
             CHECK(memcmp(flash, untouchable, FLASH_BYTES) == 0);
         } else {
-            /* Recovery: a new code, all tries, no app. Locked out: no code. */
-            CHECK(!boot_app_valid() && recovered == !boot_locked());
+            /* Recovery: a new code, the tries left, no app. Locked out or
+             * no noise: no code. */
+            CHECK(!boot_app_valid() && recovered == (!boot_locked() && !s->no_noise));
         }
     }
 }
@@ -292,7 +300,7 @@ static void scenarios(void) {
  * either the old app (record untouched) or the complete new one, else it
  * stays in update mode. */
 static void power_cuts(void) {
-    static const scenario_t update = {"power cut", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0,
+    static const scenario_t update = {"power cut", true, 0, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 0, 0, 0, 0,
                                       BOOT_START_APP, 0, true, false};
     reset_world(&update, 99u);
     CHECK(run() == BOOT_START_APP);
@@ -320,13 +328,13 @@ static void power_cuts(void) {
  * SH01B_CODE_TRIES guesses in all. */
 static void guessing_across_sessions(void) {
     static const scenario_t rows[] = {
-        {"2 wrong + ABORT, repeat", true, 99, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 2, false, 0,
+        {"2 wrong + ABORT, repeat", true, 99, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 2, false, 0, 0,
          BOOT_START_APP, SH01B_FAIL_CODE, false, false},
-        {"2 wrong + ABORT, repeat, no app", false, 99, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 2, false, 0,
+        {"2 wrong + ABORT, repeat, no app", false, 99, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 2, false, 0, 0,
          BOOT_STAY, SH01B_FAIL_CODE, false, false},
-        {"2 wrong + timeout, repeat", true, 99, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 2, true, 0,
+        {"2 wrong + timeout, repeat", true, 99, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 2, true, 0, 0,
          BOOT_START_APP, SH01B_FAIL_CODE, false, false},
-        {"2 wrong + timeout, repeat, no app", false, 99, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 2, true, 0,
+        {"2 wrong + timeout, repeat, no app", false, 99, 5000, 0, 0, 0, 0, 1001, 0, 0, 0, 2, true, 0, 0,
          BOOT_STAY, SH01B_FAIL_CODE, false, false},
     };
     for (unsigned i = 0u; i < sizeof rows / sizeof rows[0]; ++i) {

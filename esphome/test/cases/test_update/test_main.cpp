@@ -279,6 +279,7 @@ static void test_bootloader_failures_in_words() {
         {SH01B_FAIL_FLASH, "failed: flash error"},
         {SH01B_FAIL_CRC, "failed: image check (CRC) failed"},
         {SH01B_FAIL_ABORTED, "failed: cancelled"},
+        {SH01B_FAIL_ENTROPY, "failed: dryer could not make a random code"},
         {99, "failed"},
     };
     for (const auto &c : cases) {

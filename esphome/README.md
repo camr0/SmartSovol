@@ -169,7 +169,8 @@ The dryer needs the SmartSovol bootloader, installed once over USB
 2. `Dryer update` says `enter the code shown on the dryer (3 tries left)`. Type
    the code into **Dryer update code**. The code proves that whoever approves
    the update can see the dryer; it never leaves the dryer.
-3. A wrong code costs a try and the dryer shows a new one. You can type a code
+3. A wrong code costs a try and the dryer shows a new one. Pressing any key
+   on the dryer cancels the update and returns to the old firmware. You can type a code
    as soon as it appears; the bridge holds it until the dryer has shown it for
    3 s. After 2 minutes without the right one the dryer goes back to its old
    firmware. After 3 wrong codes it does too, and refuses further updates until
@@ -187,12 +188,15 @@ The dryer needs the SmartSovol bootloader, installed once over USB
 | `done, now 1.1` | installed and verified |
 | `refused: dryer is drying` | stop the cycle first. Also: `dryer offline`, `dryer has a fault`, `dryer firmware can't update`, `another command is pending` |
 | `refused: too many wrong codes, power-cycle the dryer to try again` | locked out after 3 wrong codes |
-| `failed: <reason>` | `wrong code too many times, power-cycle the dryer to try again`, `timed out`, `dryer rejected the image`, `flash error`, `image check (CRC) failed`, `cancelled`, `dryer did not enter update mode`, `lost contact with the dryer` |
+| `failed: <reason>` | `wrong code too many times, power-cycle the dryer to try again`, `timed out`, `dryer rejected the image`, `flash error`, `image check (CRC) failed`, `cancelled`, `dryer could not make a random code`, `dryer did not enter update mode`, `lost contact with the dryer` |
 
 After a failure the dryer runs its old firmware if that is still intact;
 otherwise it stays in its bootloader and shows a new code, so an update can be
 retried at any time. After 3 wrong codes it shows `LoC` instead and issues no
-code until it is power-cycled.
+code until it is power-cycled. `Ent` (`dryer could not make a random code`)
+means its noise check failed at boot; it issues no code until it restarts.
+The 3 wrong codes count per power cycle, so cancelling or waiting does not
+give tries back.
 
 **Cancel dryer update** ends an update at any point, also while the dryer is
 still restarting into its bootloader. Before the code is accepted the dryer

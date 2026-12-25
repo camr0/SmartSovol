@@ -30,6 +30,14 @@ Wire format and constants: `protocol/sh01_boot.h`.
 - Not covered: an approved image is trusted. If the ESP32 is already
   compromised when someone approves an update, it can supply its own image.
   Only signatures would close that; there is no room reserved for them.
+- The code comes from noise, as the part has no random-number generator: the
+  core clock cycles across ticks of the watchdog counter, which runs on its own
+  ~10 kHz RC oscillator, plus plate-ADC readings when they succeed. The grace
+  checks that the watchdog timing varies (at least 8 of the 16 possible low
+  nibbles); otherwise the bootloader shows `Ent`, issues no code and reports
+  FAILED/`SH01B_FAIL_ENTROPY` until the next reset. The session on the bus and
+  the codes hash the pool differently, so the session says nothing about a
+  code. How much entropy this yields was not measured.
 - CRC-32 and CRC-16 detect transfer errors only. They are not security.
 
 ## Lockout
@@ -92,7 +100,7 @@ LCD and fan, then shows the code.
 
 The display shows the four code digits while waiting, `U` and the percent
 received while receiving, then `donE` or `FAIL`, or `LoC` after the last
-wrong code.
+wrong code, or `Ent` when the noise check failed.
 
 ## Update flow
 

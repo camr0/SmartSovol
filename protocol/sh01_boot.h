@@ -11,7 +11,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define SH01B_PROTO_VERSION 1u
+#define SH01B_PROTO_VERSION 2u
 
 /* ---- Memory map (HC32F005, 512-byte pages) ---- */
 #define SH01B_PAGE_BYTES     512u
@@ -39,65 +39,50 @@ typedef struct {
 
 /* Kept RAM: the last 16 bytes, outside every stack, .data and .bss (both
  * linker scripts end RAM at SH01B_RAM_KEPT). Resets keep it; a power cycle
- * leaves garbage. Each record is a word and its complement, so garbage reads
- * as empty.
- *
- * Misses, at SH01B_MISSES_ADDR: wrong codes since power-up. Word 0 the count,
- * word 1 its complement; garbage reads as 0. The bootloader adds each miss
- * before it shows the next code. At SH01B_CODE_TRIES updates are locked out:
- * the app refuses ENTER_UPDATE (SH01R_RES_LOCKED) and the bootloader shows no
- * codes. Only a power cycle clears it.
+ * leaves garbage. 0x20000FF0..0x20000FF7 is unused.
  *
  * Mailbox, at SH01B_MAILBOX_ADDR: an update request. The app writes
  * SH01B_MAILBOX_MAGIC and its complement, then resets; the bootloader clears
- * it on entry. */
+ * it on entry. Garbage matches neither. */
 #define SH01B_RAM_KEPT       0x20000FF0u
-#define SH01B_MISSES_ADDR    0x20000FF0u
 #define SH01B_MAILBOX_ADDR   0x20000FF8u
 #define SH01B_MAILBOX_MAGIC  0x54445055u /* "UPDT" */
 
-static inline uint32_t sh01b_misses(const volatile uint32_t *words) {
-    uint32_t count = words[0];
-    return words[1] == ~count ? count : 0u;
-}
-
 /* ---- Timing ---- */
-#define SH01B_POLL_IDLE_MS   20u    /* between exchanges while waiting for a code */
+#define SH01B_POLL_IDLE_MS   20u    /* between exchanges while waiting for approval */
 #define SH01B_POLL_DATA_MS   2u     /* between exchanges while receiving */
-#define SH01B_CODE_TIMEOUT_MS 120000u /* no right code by then: back to the app */
+#define SH01B_HOLD_MS        2000u  /* M held this long at the dryer approves the update */
+#define SH01B_CONFIRM_TIMEOUT_MS 120000u /* not approved by then: back to the app */
 #define SH01B_DATA_TIMEOUT_MS 10000u  /* no progress by then: transfer failed */
-#define SH01B_CODE_TRIES     3u      /* wrong codes per power cycle */
 
 /* ---- Status frame: bootloader writes it to the ESP32 (master write) ---- */
 #define SH01B_STATUS_MAGIC   0xB0u
 #define SH01B_STATUS_LEN     16u
 
 typedef enum {
-    SH01B_STATE_WAIT_CODE = 1, /* a code is on the display; detail = tries left until a power cycle */
-    SH01B_STATE_RECEIVING = 2, /* code accepted; want_offset is the next chunk */
+    SH01B_STATE_WAIT_CONFIRM = 1, /* the display asks to hold M; detail = 0 */
+    SH01B_STATE_RECEIVING = 2, /* approved; want_offset is the next chunk */
     SH01B_STATE_DONE      = 3, /* image written and verified; app starts next */
     SH01B_STATE_FAILED    = 4  /* detail = sh01b_fail_t */
 } sh01b_state_t;
 
 typedef enum {
     SH01B_FAIL_NONE     = 0,
-    SH01B_FAIL_CODE     = 1, /* out of tries: locked until a power cycle */
-    SH01B_FAIL_TIMEOUT  = 2, /* no code, or no data progress, in time */
+    SH01B_FAIL_TIMEOUT  = 2, /* not approved, or no data progress, in time */
     SH01B_FAIL_HEADER   = 3, /* bad length, or not a SmartSovol app (version not checked) */
     SH01B_FAIL_FLASH    = 4, /* erase/program/readback error */
     SH01B_FAIL_CRC      = 5, /* written image does not match its CRC-32 */
-    SH01B_FAIL_ABORTED  = 6, /* the bridge sent ABORT, or a panel key was pressed */
-    SH01B_FAIL_ENTROPY  = 7  /* the noise check at boot failed: no codes until a reset */
+    SH01B_FAIL_ABORTED  = 6  /* the bridge sent ABORT, or a key other than M was pressed */
 } sh01b_fail_t;
 
 #define SH01B_FLAG_APP_VALID 0x01u /* a valid app is (still) installed */
 
 typedef struct {
-    uint16_t session;     /* random per bootloader entry, never 0 */
+    uint16_t session;     /* per bootloader entry, never 0; not a secret */
     uint8_t  state;       /* sh01b_state_t */
-    uint8_t  detail;      /* tries left, or sh01b_fail_t */
+    uint8_t  detail;      /* FAILED: sh01b_fail_t, else 0 */
     uint16_t want_offset; /* RECEIVING: next chunk offset (multiple of 16) */
-    uint16_t image_len;   /* accepted image length, 0 before a code is accepted */
+    uint16_t image_len;   /* accepted image length, 0 before approval */
     uint8_t  boot_major, boot_minor;
     uint8_t  flags;       /* SH01B_FLAG_* */
 } sh01b_status_t;
@@ -106,23 +91,20 @@ typedef struct {
 #define SH01B_REPLY_MAGIC    0xB1u
 #define SH01B_REPLY_LEN      28u   /* fits the ESP32 32-byte TX FIFO */
 #define SH01B_CHUNK          16u
-#define SH01B_CODE_LEN       4u    /* ASCII '0'..'9' */
 
 typedef enum {
-    SH01B_REPLY_NONE  = 0,
-    SH01B_REPLY_CODE  = 1, /* code + image header */
-    SH01B_REPLY_DATA  = 2, /* offset + 16 bytes; past image_len padded 0xFF */
+    SH01B_REPLY_NONE   = 0,
+    SH01B_REPLY_HEADER = 1, /* the image on offer, while WAIT_CONFIRM; length 0 offers nothing */
+    SH01B_REPLY_DATA   = 2, /* offset + 16 bytes; past image_len padded 0xFF */
     SH01B_REPLY_ABORT = 3
 } sh01b_reply_type_t;
 
 typedef struct {
     uint8_t  type;           /* sh01b_reply_type_t */
     uint16_t session_echo;   /* the session this reply was made for */
-    /* CODE */
-    uint8_t  code[SH01B_CODE_LEN];
+    /* HEADER */
     uint16_t image_len;      /* bytes, 1..SH01B_APP_MAX */
     uint32_t image_crc;      /* CRC-32 (IEEE) over image_len bytes */
-    uint8_t  image_major, image_minor;
     /* DATA */
     uint16_t offset;
     uint8_t  data[SH01B_CHUNK];
@@ -208,7 +190,7 @@ static inline bool sh01b_status_unpack(const uint8_t in[SH01B_STATUS_LEN], sh01b
 
 /* Reply, little-endian:
  *  0 magic | 1 type | 2-3 session_echo | 4..25 payload | 26-27 crc16 over 0..25
- * CODE payload:  4-7 code | 8-9 image_len | 10-13 image_crc | 14 major | 15 minor | rest 0
+ * HEADER payload: 4-5 image_len | 6-9 image_crc | rest 0
  * DATA payload:  4-5 offset | 6-21 data | rest 0
  * NONE / ABORT:  payload all 0 */
 static inline void sh01b_reply_pack(const sh01b_reply_t *r, uint8_t out[SH01B_REPLY_LEN]) {
@@ -217,13 +199,9 @@ static inline void sh01b_reply_pack(const sh01b_reply_t *r, uint8_t out[SH01B_RE
     out[0] = SH01B_REPLY_MAGIC;
     out[1] = r->type;
     sh01b_put16(&out[2], r->session_echo);
-    if (r->type == SH01B_REPLY_CODE) {
-        for (uint32_t i = 0u; i < SH01B_CODE_LEN; ++i)
-            out[4 + i] = r->code[i];
-        sh01b_put16(&out[8], r->image_len);
-        sh01b_put32(&out[10], r->image_crc);
-        out[14] = r->image_major;
-        out[15] = r->image_minor;
+    if (r->type == SH01B_REPLY_HEADER) {
+        sh01b_put16(&out[4], r->image_len);
+        sh01b_put32(&out[6], r->image_crc);
     } else if (r->type == SH01B_REPLY_DATA) {
         sh01b_put16(&out[4], r->offset);
         for (uint32_t i = 0u; i < SH01B_CHUNK; ++i)
@@ -237,12 +215,8 @@ static inline bool sh01b_reply_unpack(const uint8_t in[SH01B_REPLY_LEN], sh01b_r
         return false;
     r->type = in[1];
     r->session_echo = sh01b_get16(&in[2]);
-    for (uint32_t i = 0u; i < SH01B_CODE_LEN; ++i)
-        r->code[i] = in[4 + i];
-    r->image_len = sh01b_get16(&in[8]);
-    r->image_crc = sh01b_get32(&in[10]);
-    r->image_major = in[14];
-    r->image_minor = in[15];
+    r->image_len = sh01b_get16(&in[4]);
+    r->image_crc = sh01b_get32(&in[6]);
     r->offset = sh01b_get16(&in[4]);
     for (uint32_t i = 0u; i < SH01B_CHUNK; ++i)
         r->data[i] = in[6 + i];

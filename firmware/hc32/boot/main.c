@@ -24,65 +24,11 @@ static uint32_t millis(void) {
     return ms;
 }
 
-/* ---- Randomness. No hardware RNG on this part, so two sources are folded
- * into a pool: the core clock cycles (SysTick) across WDT counter ticks, the
- * WDT running on its own ~10 kHz RC oscillator, and plate-ADC noise when a
- * reading succeeds. The grace samples both. The check only catches a dead
- * source: at the 4 MHz reset clock the polled WDT timing is quantized to the
- * loop period, so it varies little, and an open or shorted NTC sits at a rail.
- * If neither source varied at all across the grace, no code is issued. ---- */
-#define WDT_TICKS 4u
-#define WDT_STUCK_SPINS 20000u /* several ms without a WDT tick: not running */
-static uint32_t pool, cycles_min = UINT32_MAX, cycles_max;
-static uint16_t adc_min = UINT16_MAX, adc_max;
-static void stir(uint32_t value) {
-    pool = (pool ^ value) * 0x01000193u;
-    pool ^= pool >> 13;
-}
-/* SysTick cycles across WDT_TICKS ticks of the WDT counter; 0 if it is stuck. */
-static uint32_t wdt_cycles(void) {
-    uint32_t start = 0u, spins = 0u;
-    uint8_t last = Wdt_ReadWdtValue();
-    for (unsigned edges = 0u; edges <= WDT_TICKS;) {
-        uint8_t count = Wdt_ReadWdtValue();
-        if (count == last) {
-            if (++spins > WDT_STUCK_SPINS)
-                return 0u;
-            continue;
-        }
-        last = count;
-        spins = 0u;
-        if (!edges++)
-            start = SysTick->VAL;
-    }
-    return (start - SysTick->VAL) & 0xFFFFFFu; /* counts down */
-}
-static void sample(void) {
-    uint32_t cycles = wdt_cycles();
-    uint16_t adc;
-    if (cycles) {
-        cycles_min = cycles < cycles_min ? cycles : cycles_min;
-        cycles_max = cycles > cycles_max ? cycles : cycles_max;
-    }
-    stir(cycles);
-    if (hal_adc(&adc)) {
-        adc_min = adc < adc_min ? adc : adc_min;
-        adc_max = adc > adc_max ? adc : adc_max;
-        stir(adc);
-    }
-}
-bool boot_port_entropy_ok(void) {
-    return (cycles_max && cycles_max > cycles_min) || (adc_max && (unsigned)(adc_max - adc_min) >= 2u);
-}
-uint32_t boot_port_random(boot_random_t use) {
-    for (unsigned i = 0u; i < 4u; ++i)
-        sample();
-    uint32_t x = pool ^ (uint32_t)use * 0x9E3779B9u; /* then the murmur3 finaliser */
-    x ^= x >> 16;
-    x *= 0x85EBCA6Bu;
-    x ^= x >> 13;
-    x *= 0xC2B2AE35u;
-    return x ^ (x >> 16);
+/* Boot timing is nearly the same each time, so the WDT counter, on its own
+ * RC oscillator, varies the session too. */
+uint16_t boot_port_session(void) {
+    uint16_t session = (uint16_t)(SysTick->VAL ^ ((uint32_t)Wdt_ReadWdtValue() << 8));
+    return session ? session : 1u;
 }
 
 void boot_port_busy(void) {
@@ -100,29 +46,32 @@ bool boot_port_exchange(const uint8_t status[SH01B_STATUS_LEN], uint8_t reply[SH
     bool ok = bus_write(SH01R_I2C_ADDR, status, SH01B_STATUS_LEN) &&
               bus_read(SH01R_I2C_ADDR, reply, SH01B_REPLY_LEN);
     bus_error_t error = bus_last_error();
-    stir(SysTick->VAL); /* the bridge's timing varies the phase */
     if (!ok && (error == BUS_SCL_LOW || error == BUS_SDA_LOW))
         bus_recover();
     return ok;
 }
 
-bool boot_port_key(void) { return hal_key(0u) || hal_key(1u) || hal_key(2u); }
-void boot_port_show_code(const uint8_t code[SH01B_CODE_LEN]) { lcd_digits(code); }
-void boot_port_show_progress(uint8_t percent) { lcd_letter_percent('U', percent); }
+/* Key 0 is power, 1 is M, 2 is up (src/controller.c). */
+boot_key_t boot_port_key(void) {
+    if (hal_key(0u) || hal_key(2u))
+        return BOOT_KEY_OTHER;
+    return hal_key(1u) ? BOOT_KEY_M : BOOT_KEY_NONE;
+}
+/* M's own LED lights while the prompt waits for it. */
+void boot_port_show_prompt(void) {
+    lcd_text("UPd?");
+    hal_led(1u, true);
+}
+void boot_port_show_progress(uint8_t percent) {
+    hal_led(1u, false);
+    lcd_letter_percent('U', percent);
+}
 void boot_port_show_result(sh01b_fail_t fail) {
-    lcd_text(fail == SH01B_FAIL_NONE      ? "donE"
-             : fail == SH01B_FAIL_CODE    ? "LoC"
-             : fail == SH01B_FAIL_ENTROPY ? "Ent"
-                                          : "FAIL");
+    hal_led(1u, false);
+    lcd_text(fail == SH01B_FAIL_NONE ? "donE" : "FAIL");
 }
 
-static volatile uint32_t *const misses = (volatile uint32_t *)SH01B_MISSES_ADDR;
 static volatile uint32_t *const mailbox = (volatile uint32_t *)SH01B_MAILBOX_ADDR;
-uint32_t boot_port_misses(void) { return sh01b_misses(misses); }
-void boot_port_set_misses(uint32_t count) {
-    misses[0] = count;
-    misses[1] = ~count;
-}
 
 /* As after a reset, but with heater and fan pins already driven off. */
 __attribute__((noreturn)) static void start_app(void) {
@@ -136,7 +85,7 @@ __attribute__((noreturn)) static void start_app(void) {
     __builtin_unreachable();
 }
 
-/* Clears a request. The misses stay until a power cycle. */
+/* Clears a request. */
 static bool update_requested(void) {
     if (mailbox[0] != SH01B_MAILBOX_MAGIC || mailbox[1] != ~SH01B_MAILBOX_MAGIC)
         return false;
@@ -157,14 +106,11 @@ int32_t main(void) {
     SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_ENABLE_Msk; /* no interrupt */
     last_tick = SysTick->VAL;
 
-    /* A lockout beats a request (the app makes none while locked). */
-    if ((boot_locked() || !update_requested()) && boot_app_valid())
+    if (!update_requested() && boot_app_valid())
         start_app();
 
-    while (millis() < GRACE_MS) {
+    while (millis() < GRACE_MS)
         Wdt_Feed();
-        sample();
-    }
     if (!ready || !hal_lcd_pins_init()) {
         if (boot_app_valid())
             start_app();
@@ -179,12 +125,6 @@ int32_t main(void) {
         Wdt_Feed();
         if (boot_step(&b, millis()) == BOOT_START_APP)
             start_app();
-        /* Recovery with dead noise sources: let the watchdog reset us and
-         * sample again, rather than wait for a power cycle. */
-        if (b.status.state == SH01B_STATE_FAILED && b.status.detail == SH01B_FAIL_ENTROPY &&
-            !(b.status.flags & SH01B_FLAG_APP_VALID) && boot_report_over(&b, millis()))
-            for (;;) {
-            }
         for (uint32_t since = millis(); millis() - since < boot_poll_ms(&b);)
             Wdt_Feed();
     }

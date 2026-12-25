@@ -9,7 +9,6 @@
 #include "esphome/components/select/select.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/switch/switch.h"
-#include "esphome/components/text/text.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/components/update/update_entity.h"
 #include "esphome/core/component.h"
@@ -84,12 +83,6 @@ protected:
     uint16_t latest_ = 0; // major << 8 | minor
 };
 
-// "Dryer update code": the code the dryer shows.
-class UpdateCodeText : public text::Text, public Parented<SmartSovol> {
-protected:
-    void control(const std::string &value) override;
-};
-
 class SmartSovol : public Component {
 public:
     void setup() override;
@@ -106,7 +99,6 @@ public:
     void set_live(uint8_t op, float value);
     void start_update();
     void cancel_update();
-    void submit_update_code(const std::string &code);
 
     // Without an image (no dryer_firmware_file) the update entities don't exist.
     void set_dryer_image(const uint8_t *data, uint16_t len, uint32_t crc, uint8_t major, uint8_t minor) {

@@ -14,26 +14,23 @@ const char *failureText(UpdateFailure f) {
         case UpdateFailure::NoBootloader: return "failed: dryer did not enter update mode";
         case UpdateFailure::LostDryer: return "failed: lost contact with the dryer";
         case UpdateFailure::Cancelled: return "failed: cancelled";
-        case UpdateFailure::Code: return "failed: wrong code too many times, power-cycle the dryer to try again";
+        case UpdateFailure::Incompatible: return "failed: dryer bootloader is another version, reflash it over USB";
         case UpdateFailure::Timeout: return "failed: timed out";
         case UpdateFailure::Header: return "failed: dryer rejected the image";
         case UpdateFailure::Flash: return "failed: flash error";
         case UpdateFailure::Crc: return "failed: image check (CRC) failed";
         case UpdateFailure::Aborted: return "failed: cancelled";
-        case UpdateFailure::Entropy: return "failed: dryer could not make a random code";
         default: return "failed";
     }
 }
 
 UpdateFailure bootFailure(uint8_t reason) {
     switch (reason) {
-        case SH01B_FAIL_CODE: return UpdateFailure::Code;
         case SH01B_FAIL_TIMEOUT: return UpdateFailure::Timeout;
         case SH01B_FAIL_HEADER: return UpdateFailure::Header;
         case SH01B_FAIL_FLASH: return UpdateFailure::Flash;
         case SH01B_FAIL_CRC: return UpdateFailure::Crc;
         case SH01B_FAIL_ABORTED: return UpdateFailure::Aborted;
-        case SH01B_FAIL_ENTROPY: return UpdateFailure::Entropy;
         default: return UpdateFailure::BootOther;
     }
 }
@@ -63,25 +60,8 @@ void DryerUpdate::start(DryerLink &link, uint32_t now) {
     failure_ = UpdateFailure::None;
 }
 
-bool DryerUpdate::submitCode(const char *code, uint32_t now) {
-    if (image_.data == nullptr || !present(now) || phase_ != UpdatePhase::WaitCode)
-        return false;
-    for (size_t i = 0; i < SH01B_CODE_LEN; ++i)
-        if (code[i] < '0' || code[i] > '9')
-            return false;
-    if (code[SH01B_CODE_LEN] != '\0')
-        return false;
-    for (size_t i = 0; i < SH01B_CODE_LEN; ++i)
-        code_[i] = static_cast<uint8_t>(code[i]);
-    codePending_ = true;
-    codeSession_ = status_.session;
-    codeTries_ = status_.detail;
-    return true;
-}
-
 void DryerUpdate::cancel(uint32_t now) {
-    codePending_ = false;
-    if (present(now) && (phase_ == UpdatePhase::WaitCode || phase_ == UpdatePhase::Sending)) {
+    if (present(now) && (phase_ == UpdatePhase::WaitConfirm || phase_ == UpdatePhase::Sending)) {
         abort_ = true;
         abortSession_ = status_.session;
     } else if (phase_ == UpdatePhase::Requested || phase_ == UpdatePhase::WaitDryer) {
@@ -94,7 +74,14 @@ void DryerUpdate::cancel(uint32_t now) {
 
 bool DryerUpdate::receive(const uint8_t *data, size_t len, uint32_t now) {
     sh01b_status_t s;
-    if (len != SH01B_STATUS_LEN || !sh01b_status_unpack(data, &s) || s.session == 0)
+    if (len != SH01B_STATUS_LEN || data[SH01B_STATUS_LEN - 1] != sh01b_crc8(data, SH01B_STATUS_LEN - 1))
+        return false;
+    // Left unanswered: it would misread our replies. It times out back to its app.
+    if (data[1] != SH01B_PROTO_VERSION) {
+        fail(UpdateFailure::Incompatible);
+        return false;
+    }
+    if (!sh01b_status_unpack(data, &s) || s.session == 0)
         return false;
     if (!present_ || s.session != status_.session) {
         // A new bootloader entry. A cancel made while waiting for it applies.
@@ -108,13 +95,8 @@ bool DryerUpdate::receive(const uint8_t *data, size_t len, uint32_t now) {
     lastRxMs_ = now;
     lostSending_ = false;
 
-    // A code is for the prompt it was typed at. Once the bootloader has moved
-    // on (a verdict, a timeout, a new session), sending it would cost a try.
-    if (s.session != codeSession_ || s.state != SH01B_STATE_WAIT_CODE || s.detail != codeTries_)
-        codePending_ = false;
-
     switch (s.state) {
-        case SH01B_STATE_WAIT_CODE: phase_ = UpdatePhase::WaitCode; break;
+        case SH01B_STATE_WAIT_CONFIRM: phase_ = UpdatePhase::WaitConfirm; break;
         case SH01B_STATE_RECEIVING: phase_ = UpdatePhase::Sending; break;
         case SH01B_STATE_DONE:
             phase_ = UpdatePhase::Done;
@@ -143,7 +125,7 @@ bool DryerUpdate::receive(const uint8_t *data, size_t len, uint32_t now) {
 void DryerUpdate::lose() {
     present_ = false;
     abort_ = false;
-    if (phase_ == UpdatePhase::WaitCode || phase_ == UpdatePhase::Sending) {
+    if (phase_ == UpdatePhase::WaitConfirm || phase_ == UpdatePhase::Sending) {
         lostSending_ = phase_ == UpdatePhase::Sending;
         fail(UpdateFailure::LostDryer);
     }
@@ -186,15 +168,10 @@ void DryerUpdate::replyFrame(uint8_t out[SH01B_REPLY_LEN]) const {
     r.session_echo = status_.session;
     if (abort_ && abortSession_ == status_.session) {
         r.type = SH01B_REPLY_ABORT;
-    } else if (codePending_) {
-        r.type = SH01B_REPLY_CODE;
-        r.session_echo = codeSession_;
-        for (size_t i = 0; i < SH01B_CODE_LEN; ++i)
-            r.code[i] = code_[i];
+    } else if (status_.state == SH01B_STATE_WAIT_CONFIRM && image_.data != nullptr) {
+        r.type = SH01B_REPLY_HEADER;
         r.image_len = image_.len;
         r.image_crc = image_.crc;
-        r.image_major = image_.major;
-        r.image_minor = image_.minor;
     } else if (status_.state == SH01B_STATE_RECEIVING && image_.data != nullptr) {
         r.type = SH01B_REPLY_DATA;
         r.offset = dataOffset_;
@@ -221,13 +198,9 @@ void DryerUpdate::describe(char *out, size_t size) const {
         case UpdatePhase::Idle: snprintf(out, size, "idle"); break;
         case UpdatePhase::Requested:
         case UpdatePhase::WaitDryer: snprintf(out, size, "waiting for dryer"); break;
-        case UpdatePhase::WaitCode: {
-            const unsigned tries = status_.detail;
-            snprintf(out, size, "%s the code shown on the dryer (%u %s left)",
-                     tries < SH01B_CODE_TRIES ? "wrong code, enter" : "enter", tries,
-                     tries == 1 ? "try" : "tries");
+        case UpdatePhase::WaitConfirm:
+            snprintf(out, size, "hold M on the dryer for %u seconds (power key cancels)", SH01B_HOLD_MS / 1000u);
             break;
-        }
         case UpdatePhase::Sending: snprintf(out, size, "flashing %d%%", progress()); break;
         case UpdatePhase::Done: snprintf(out, size, "done, now %u.%u", image_.major, image_.minor); break;
         case UpdatePhase::Failed: snprintf(out, size, "%s", failureText(failure_)); break;
@@ -237,5 +210,4 @@ void DryerUpdate::describe(char *out, size_t size) const {
 void DryerUpdate::fail(UpdateFailure f) {
     phase_ = UpdatePhase::Failed;
     failure_ = f;
-    codePending_ = false;
 }

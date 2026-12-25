@@ -36,8 +36,8 @@ void LiveNumber::control(float value) { this->parent_->set_live(this->op_, value
 void CancelUpdateButton::press_action() { this->parent_->cancel_update(); }
 
 // Short: Home Assistant keeps 255 characters, and the status is appended.
-static const char *const UPDATE_SUMMARY = "Stop drying first. The dryer restarts and shows a 4-digit code: "
-                                          "type it into \"Dryer update code\", under Configuration on the device page.";
+static const char *const UPDATE_SUMMARY = "Stop drying first. The dryer restarts and shows UPd?: hold M on the dryer "
+                                          "for 2 seconds to install (power key cancels).";
 
 void DryerFirmwareUpdate::set_latest(uint8_t major, uint8_t minor) {
     char version[8];
@@ -82,12 +82,6 @@ void DryerFirmwareUpdate::follow(const char *installed, bool active, int progres
 
 // Always asks: a refusal (dryer offline, drying, ...) shows in the summary.
 void DryerFirmwareUpdate::perform(bool force) { this->parent_->start_update(); }
-
-void UpdateCodeText::control(const std::string &value) {
-    this->parent_->submit_update_code(value);
-    // Empty again: a code is good for one try.
-    this->publish_state("");
-}
 
 void ProfileNumber::restore(float fallback) {
     this->pref_ = this->make_entity_preference<float>();
@@ -224,12 +218,6 @@ void SmartSovol::start_update() {
 void SmartSovol::cancel_update() {
     LockGuard lock(this->mutex_);
     this->update_.cancel(millis());
-}
-
-void SmartSovol::submit_update_code(const std::string &code) {
-    LockGuard lock(this->mutex_);
-    if (!this->update_.submitCode(code.c_str(), millis()))
-        ESP_LOGW(TAG, "Update code ignored: the dryer isn't asking for one, or it isn't 4 digits");
 }
 
 void SmartSovol::loop() {

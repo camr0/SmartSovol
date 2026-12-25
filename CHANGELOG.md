@@ -11,6 +11,15 @@ A bridge release always works with older dryer firmware: the normal link stays
 protocol v2, and new dryer firmware is installed only when someone approves it
 at the dryer.
 
+## 0.1.1, dryer firmware 1.2
+
+A test release for the update path. Nothing changes in how the bridge or the
+dryer behaves.
+
+- Dryer firmware 1.2 is 1.1 with a new version number, so Home Assistant offers
+  a dryer update to try the whole flow: install **Bridge firmware** 0.1.1, then
+  **Dryer firmware** 1.2, and hold M on the dryer.
+
 ## 0.1.0, dryer firmware 1.1
 
 First release.

@@ -11,11 +11,10 @@
 /* DONE or FAILED is reported this long before the app starts. */
 #define SH01_BOOT_REPORT_MS 1000u
 
-/* A release counts once M has read up this long, so contact bounce neither
- * ends a hold nor arms one. */
+/* M reading up on two samples this far apart arms a hold. */
 #define SH01_BOOT_RELEASE_MS 50u
-/* Key samples further apart than this saw nothing in between: what they
- * timed starts over. A normal loop samples about every 130 ms
+/* Key samples further apart than this saw nothing in between, so a hold
+ * across them is spent. A normal loop samples about every 130 ms
  * (docs/UPDATE.md "Key sampling"); only a stalled bus gets this far. */
 #define SH01_BOOT_KEY_GAP_MS 300u
 
@@ -23,18 +22,20 @@ typedef enum { BOOT_STAY, BOOT_START_APP } boot_next_t;
 /* The keys held, read each on its own. */
 enum { BOOT_KEY_NONE = 0u, BOOT_KEY_M = 1u, BOOT_KEY_OTHER = 2u };
 typedef uint8_t boot_keys_t;
-/* M during WAIT_CONFIRM. A hold counts only from a press after a release seen
- * in this prompt, so a key held since before it, or stuck, approves nothing. */
-typedef enum { BOOT_HOLD_UNARMED, BOOT_HOLD_UP, BOOT_HOLD_DOWN } boot_hold_t;
+/* M during WAIT_CONFIRM, moved by each key sample (boot.c hold_step). */
+typedef enum {
+    BOOT_HOLD_UNARMED,   /* needs M seen up: prompt start, a stall, or a hold spent */
+    BOOT_HOLD_RELEASING, /* M up since `since` */
+    BOOT_HOLD_READY,     /* M seen released: the next press starts a hold */
+    BOOT_HOLD_HOLDING,   /* M down on every sample since `since` */
+} boot_hold_t;
 
 typedef struct {
     sh01b_status_t status; /* state, detail, want_offset, ... as sent */
     uint32_t image_crc;    /* RECEIVING: as approved */
     uint8_t hold;          /* boot_hold_t */
-    bool m_down;           /* M at the last key sample */
     uint32_t key_at;       /* when the keys were last read */
-    uint32_t m_since;      /* M has read m_down since then */
-    uint32_t held_since;   /* BOOT_HOLD_DOWN: when the hold, as timed, began */
+    uint32_t since;        /* RELEASING, HOLDING: the sample that began it */
     uint32_t deadline; /* WAIT_CONFIRM, RECEIVING: timeout; DONE, FAILED: end of report */
 } boot_t;
 

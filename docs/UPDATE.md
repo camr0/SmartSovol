@@ -10,17 +10,19 @@ Wire format and constants: `protocol/sh01_boot.h`.
 - Holding M proves someone is at the dryer. Only the bootloader reads the
   keys, and approval never goes over I2C: a remote attacker, including one who
   controls the ESP32 or Home Assistant, can't approve an update.
-- The hold must be continuous for `SH01B_HOLD_MS` (2 s) and must start during
-  the prompt, after M has been seen released for 50 ms. A key held since
-  before the prompt, or stuck, approves nothing, even if another key is
-  pressed meanwhile or M bounces. M is read apart from the other keys. A short
-  press does nothing.
-- The hold is timed from the key samples, each taken before that poll's I2C
-  exchange, about every 130 ms (see Key sampling). Samples more than
-  `SH01_BOOT_KEY_GAP_MS` (300 ms) apart start the hold over, so a bus the
-  bridge stalls never counts as time M was seen held.
-- The image is taken only from a `HEADER` in the same exchange that completes
-  the hold. If the bridge has gone, nothing is erased and the old app stays.
+- Approval needs M seen down on every key sample across at least
+  `SH01B_HOLD_MS` (2 s) of sampled time, with no two samples more than
+  `SH01_BOOT_KEY_GAP_MS` (300 ms) apart, starting from a release seen during
+  the prompt, and a valid `HEADER` in the exchange whose sample crosses 2 s.
+  Each hold gets that one chance: once it reaches 2 s it is spent, offer or
+  not, and M must be released and held again. The state machine is in Key
+  sampling.
+- So a key held since before the prompt, or stuck, approves nothing, even if
+  another key is pressed meanwhile. M is read apart from the other keys. Any
+  sample that reads M up ends the hold, so two presses never add up. A bus
+  the bridge stalls spends the hold rather than counting as time M was held.
+- If the bridge has gone, or offers a length outside 1..`SH01B_APP_MAX`,
+  nothing is erased and the old app stays.
 - Power or up cancels while a valid app remains. Nothing has to be pressed for
   the update to stop: without approval the bootloader returns to the app after
   `SH01B_CONFIRM_TIMEOUT_MS` (2 min).
@@ -50,12 +52,32 @@ Counted from the compiled bootloader (`hal_delay_us`, `src/bus.c`):
 
 So an exchange takes about 110 ms and a loop about 130 ms, more if the
 bridge stretches the clock. `SH01_BOOT_KEY_GAP_MS` (300 ms) sits well above
-that, so only a stall restarts the hold. M is seen released once it reads up
-on samples `SH01_BOOT_RELEASE_MS` (50 ms) apart, which at this rate is two
-samples in a row. A hold is seen to last 2 s within about 2.26 s of pressing;
-a press shorter than 2 s never approves. `firmware/hc32/tests/test_boot.c`
-runs the bootloader with 110 ms exchanges, and with stalls just under and
-just over the gap limit.
+that, so only a stall gets there.
+
+During the prompt each sample of M moves one state machine
+(`hold_step` in `boot/boot.c`). It starts UNARMED, and again after every
+FAILED report that returns to the prompt.
+
+| State | Sample | Next |
+|---|---|---|
+| any | more than 300 ms after the last | HOLDING becomes UNARMED, then as below |
+| UNARMED | M up | RELEASING, from this sample |
+| RELEASING | M down | UNARMED |
+| RELEASING | M up, `SH01_BOOT_RELEASE_MS` (50 ms) since it began | READY |
+| READY | M down | HOLDING, from this sample |
+| HOLDING | M up | READY |
+| HOLDING | M down, `SH01B_HOLD_MS` since it began | UNARMED; take this exchange's `HEADER` if valid |
+
+UNARMED covers both the prompt's start, when a key may already be held,
+and a hold that is spent. At 130 ms a release is seen on two samples in a
+row. Contact bounce lasts under 30 ms, so a sample rarely lands in it, and
+when one does the hold ends and the person holds again: never a false
+approval, at worst a retry. A hold is seen to last 2 s within about
+2.26 s of pressing; a press shorter than 2 s never approves. Power or up
+cancels to a valid app before M is looked at; in recovery they are
+ignored and M's state machine goes on. `firmware/hc32/tests/test_boot.c`
+runs the bootloader with 110 ms exchanges, through split presses, a late
+offer, single stalls, and stalls just under and just over the gap limit.
 
 ## Kept RAM
 
@@ -117,9 +139,9 @@ received while receiving, then `donE` or `FAIL`.
    2 seconds (power key cancels)", without the cancel hint in recovery; the
    update card's summary appends that status and has no hint of its own. The person holds M. After
    `SH01B_HOLD_MS` of one continuous press, begun during this prompt after a
-   release, the bootloader takes the `HEADER` of that exchange (without one
-   it waits while M stays held), checks the length (1..`SH01B_APP_MAX`;
-   no version is sent, so downgrades are allowed), erases the app record page
+   release, the bootloader takes the `HEADER` of that exchange if its length is
+   1..`SH01B_APP_MAX` (no version is sent, so downgrades are allowed). Without
+   one the hold is spent and M has to be released and held again. It erases the app record page
    first, then the app pages it needs, and switches to RECEIVING.
 4. Power or up instead: FAILED/ABORTED and back to the app. With no valid app
    they are ignored and M still approves. No approval within

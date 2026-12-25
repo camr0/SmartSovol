@@ -37,9 +37,8 @@ static void wait_for_confirm(boot_t *b, uint32_t now) {
     b->status.detail = 0u;
     b->status.want_offset = 0u;
     b->status.image_len = 0u;
-    b->hold = BOOT_HOLD_UNARMED;
-    b->m_down = true; /* unknown counts as held: a release has to be seen */
-    b->key_at = b->m_since = now;
+    b->hold = BOOT_HOLD_UNARMED; /* a key held since before the prompt approves nothing */
+    b->key_at = now;
     b->deadline = now + SH01B_CONFIRM_TIMEOUT_MS;
     boot_port_show_prompt();
 }
@@ -68,12 +67,7 @@ void boot_begin(boot_t *b, uint32_t now) {
  * the new one is written, verified and committed. */
 static void accept(boot_t *b, const sh01b_reply_t *offer, uint32_t now) {
     uint32_t length = offer->image_len;
-    bool ok;
-    if (!length || length > SH01B_APP_MAX) { /* length 0 offers nothing */
-        finish(b, now, SH01B_FAIL_HEADER);
-        return;
-    }
-    ok = boot_port_erase(SH01B_RECORD_BASE);
+    bool ok = boot_port_erase(SH01B_RECORD_BASE);
     for (uint32_t page = 0u; ok && page < length; page += SH01B_PAGE_BYTES) {
         boot_port_busy();
         ok = boot_port_erase(SH01B_APP_BASE + page);
@@ -91,24 +85,50 @@ static void accept(boot_t *b, const sh01b_reply_t *offer, uint32_t now) {
     boot_port_show_progress(0u);
 }
 
-/* M read at `now`: true once it has been held SH01B_HOLD_MS since a press that
- * followed a release seen during this prompt. */
-static bool held(boot_t *b, bool m, uint32_t now) {
-    bool gap = now - b->key_at > SH01_BOOT_KEY_GAP_MS;
+/* One key sample of M at `now`. True when it completes a hold, which spends
+ * it: the caller has this one exchange to take the offer.
+ *
+ *   any       sample gap > KEY_GAP_MS  HOLDING -> UNARMED, then as below
+ *   UNARMED   M up                     -> RELEASING(now)
+ *   RELEASING M down                   -> UNARMED
+ *             M up, RELEASE_MS since   -> READY
+ *   READY     M down                   -> HOLDING(now)
+ *   HOLDING   M up                     -> READY
+ *             M down, HOLD_MS since    -> UNARMED, true
+ */
+static bool hold_step(boot_t *b, bool m, uint32_t now) {
+    if (now - b->key_at > SH01_BOOT_KEY_GAP_MS && b->hold == BOOT_HOLD_HOLDING)
+        b->hold = BOOT_HOLD_UNARMED;
     b->key_at = now;
-    if (gap || m != b->m_down) {
-        b->m_down = m;
-        b->m_since = now;
+    switch (b->hold) {
+    case BOOT_HOLD_UNARMED:
+        if (!m) {
+            b->hold = BOOT_HOLD_RELEASING;
+            b->since = now;
+        }
+        break;
+    case BOOT_HOLD_RELEASING:
+        if (m)
+            b->hold = BOOT_HOLD_UNARMED;
+        else if (now - b->since >= SH01_BOOT_RELEASE_MS)
+            b->hold = BOOT_HOLD_READY;
+        break;
+    case BOOT_HOLD_READY:
+        if (m) {
+            b->hold = BOOT_HOLD_HOLDING;
+            b->since = now;
+        }
+        break;
+    default: /* HOLDING */
+        if (!m)
+            b->hold = BOOT_HOLD_READY;
+        else if (now - b->since >= SH01B_HOLD_MS) {
+            b->hold = BOOT_HOLD_UNARMED;
+            return true;
+        }
+        break;
     }
-    if (gap)
-        b->held_since = now;
-    if (!m && now - b->m_since >= SH01_BOOT_RELEASE_MS)
-        b->hold = BOOT_HOLD_UP;
-    else if (m && b->hold == BOOT_HOLD_UP) {
-        b->hold = BOOT_HOLD_DOWN;
-        b->held_since = now;
-    }
-    return m && b->hold == BOOT_HOLD_DOWN && now - b->held_since >= SH01B_HOLD_MS;
+    return false;
 }
 
 static void commit(boot_t *b, uint32_t now) {
@@ -169,9 +189,11 @@ boot_next_t boot_step(boot_t *b, uint32_t now) {
             if (got && r.type == SH01B_REPLY_DATA)
                 receive(b, &r, now);
         }
-        /* Only an offer in this very exchange is taken: a bridge gone since
-         * its last one would leave the erased app unreplaced. */
-        else if (held(b, (keys & BOOT_KEY_M) != 0u, now) && got && r.type == SH01B_REPLY_HEADER)
+        /* Only an offer in the exchange that completes the hold is taken: a
+         * bridge gone since its last one would leave the erased app
+         * unreplaced. Length 0 offers nothing. */
+        else if (hold_step(b, (keys & BOOT_KEY_M) != 0u, now) && got && r.type == SH01B_REPLY_HEADER &&
+                 r.image_len && r.image_len <= SH01B_APP_MAX)
             accept(b, &r, now);
         break;
     default: /* DONE, FAILED: keep reporting until the deadline */

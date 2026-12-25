@@ -74,7 +74,9 @@ typedef struct {
     press_t press[2];
     unsigned lost_after; /* exchanges before the bridge vanishes; 0 = never */
     uint32_t stall_ms;   /* while asking: every other exchange takes this long, not EXCHANGE_MS */
+    uint32_t stall_at;   /* with stall_ms: only the first exchange from this long after the prompt */
     bool no_offer;      /* the bridge offers no image */
+    bool late_offer;    /* no offer until the exchange after M is first seen held for 2 s */
     bool bad_session;   /* every reply carries a stale session */
     bool reorder;       /* every 5th DATA reply is for the wrong offset */
     bool abort;         /* the bridge sends ABORT */
@@ -86,11 +88,12 @@ typedef struct {
     boot_next_t outcome; /* BOOT_STAY: still in recovery when the test gives up */
     uint8_t fail;        /* sh01b_fail_t of the FAILED report, 0 when DONE */
     bool new_app;
+    uint32_t not_before; /* new_app: approved no sooner after the prompt */
 } scenario_t;
 
 static const scenario_t *sc;
-static uint32_t prompt_at;
-static bool done_shown, failed_shown;
+static uint32_t prompt_at, approved_at, m_read_down_at;
+static bool done_shown, failed_shown, m_read_down;
 
 boot_keys_t boot_port_key(void) {
     boot_keys_t keys = BOOT_KEY_NONE;
@@ -99,10 +102,17 @@ boot_keys_t boot_port_key(void) {
         if (now - prompt_at >= p->at && now - prompt_at - p->at < p->ms)
             keys |= p->key;
     }
+    if (!m_read_down)
+        m_read_down_at = now;
+    m_read_down = keys & BOOT_KEY_M;
     return keys;
 }
 void boot_port_show_prompt(void) { prompt_at = now; }
-void boot_port_show_progress(uint8_t percent) { CHECK(percent < 100u); }
+void boot_port_show_progress(uint8_t percent) {
+    CHECK(percent < 100u);
+    if (!percent)
+        approved_at = now - prompt_at;
+}
 void boot_port_show_result(sh01b_fail_t fail) {
     done_shown |= fail == SH01B_FAIL_NONE;
     failed_shown |= fail != SH01B_FAIL_NONE;
@@ -115,7 +125,7 @@ void boot_port_show_result(sh01b_fail_t fail) {
 static uint8_t image[SH01B_APP_MAX], old_image[3000];
 static unsigned data_sent, exchanges;
 static uint8_t fail_seen;
-static bool done_seen, recovered;
+static bool done_seen, recovered, stalled, offering;
 
 static void make_image(uint8_t *p, uint32_t len, bool app) {
     for (uint32_t i = 0u; i < len; ++i)
@@ -141,17 +151,28 @@ bool boot_port_exchange(const uint8_t out[SH01B_STATUS_LEN], uint8_t in[SH01B_RE
     CHECK(s.session && s.boot_major == 2u && s.boot_minor == 0u);
     CHECK(((s.flags & SH01B_FLAG_APP_VALID) != 0u) == boot_app_valid());
     recovered |= s.state == SH01B_STATE_WAIT_CONFIRM && fail_seen;
-    now += s.state == SH01B_STATE_WAIT_CONFIRM && ++exchanges % 2u && sc->stall_ms ? sc->stall_ms : EXCHANGE_MS;
+    bool stall = false, offer = !sc->no_offer;
+    if (s.state == SH01B_STATE_WAIT_CONFIRM) {
+        ++exchanges;
+        stall = sc->stall_at ? !stalled && now - prompt_at >= sc->stall_at : exchanges % 2u;
+        stalled |= stall;
+        if (sc->late_offer && !offering) {
+            offering = m_read_down && now - m_read_down_at >= SH01B_HOLD_MS; /* from the next one */
+            offer = false;
+        }
+    }
+    now += stall && sc->stall_ms ? sc->stall_ms : EXCHANGE_MS;
     r.session_echo = sc->bad_session ? (uint16_t)(s.session ^ 1u) : s.session;
     switch (s.state) {
     case SH01B_STATE_WAIT_CONFIRM:
         CHECK(s.detail == 0u && s.image_len == 0u);
         if (sc->abort) {
             r.type = SH01B_REPLY_ABORT;
-        } else if (!sc->no_offer) {
+        } else if (offer) {
             r.type = SH01B_REPLY_HEADER;
             r.image_len = sc->len;
-            r.image_crc = sh01b_crc32(0u, image, sc->len) ^ sc->crc_xor;
+            if (sc->len <= SH01B_APP_MAX)
+                r.image_crc = sh01b_crc32(0u, image, sc->len) ^ sc->crc_xor;
         }
         break;
     case SH01B_STATE_RECEIVING:
@@ -192,8 +213,8 @@ static void reset_world(const scenario_t *s, uint32_t seed) {
         install(old_image, sizeof old_image);
     make_image(image, sizeof image, !s->foreign);
     memcpy(untouchable, flash, sizeof flash);
-    done_shown = failed_shown = done_seen = recovered = power_cut = false;
-    data_sent = exchanges = 0u;
+    done_shown = failed_shown = done_seen = recovered = power_cut = stalled = offering = m_read_down = false;
+    data_sent = exchanges = approved_at = 0u;
     fail_seen = 0u;
     flash_ops = 0u;
     power_left = UINT32_MAX;
@@ -220,16 +241,27 @@ static void check_untouched_outside(void) {
 #define HOLD M_KEY(3000u, 2500u)
 static void scenarios(void) {
     static const scenario_t rows[] = {
-        /* Approval at the dryer */
+        /* Approval at the dryer: keys are read every 130 ms, so a hold is seen
+         * to last 2 s within 2.26 s of pressing */
         {"hold M", true, {HOLD}, .len = 1001, .outcome = BOOT_START_APP, .new_app = true},
-        /* Keys are read every 130 ms: the hold is seen to last 2 s within 2.26 s */
         {"hold M 2.3 s", true, {M_KEY(3000u, 2300u)}, .len = 1001, .outcome = BOOT_START_APP, .new_app = true},
-        {"hold M just under 2 s", true, {M_KEY(3000u, 1990u)}, .len = 1001, .outcome = BOOT_START_APP,
+        {"hold M 1.99 s", true, {M_KEY(3000u, 1990u)}, .len = 1001, .outcome = BOOT_START_APP,
          .fail = SH01B_FAIL_TIMEOUT},
-        {"two short holds don't add up", true, {M_KEY(3000u, 1500u), M_KEY(5000u, 1500u)}, .len = 1001,
+        /* The release is seen on a read: the second press starts over */
+        {"two presses, 210 ms apart", true, {M_KEY(3000u, 920u), M_KEY(4130u, 1170u)}, .len = 1001,
          .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
+        /* A completed hold is spent whether or not an offer came with it */
+        {"offer only after the hold completes", true, {M_KEY(3000u, 6000u)}, .late_offer = true, .len = 1001,
+         .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
+        {"late offer, then release and hold again", true, {M_KEY(3000u, 4000u), M_KEY(7500u, 2500u)},
+         .late_offer = true, .len = 1001, .outcome = BOOT_START_APP, .new_app = true, .not_before = 9500u},
         {"M held since before the prompt", true, {M_KEY(0u, FOREVER)}, .len = 1001, .outcome = BOOT_START_APP,
          .fail = SH01B_FAIL_TIMEOUT},
+        {"no app: M held since before, power tapped", false, {M_KEY(0u, FOREVER), POWER_KEY(3000u, 200u)},
+         .len = 1001, .outcome = BOOT_STAY, .fail = SH01B_FAIL_TIMEOUT},
+        /* Seen up on one read only: not the 50 ms a release needs */
+        {"no app: M held since before, let go between reads", false, {M_KEY(0u, 3050u), M_KEY(3150u, FOREVER)},
+         .len = 1001, .outcome = BOOT_STAY, .fail = SH01B_FAIL_TIMEOUT},
         {"nobody at the dryer", true, {{0}}, .len = 1001, .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
         {"power key cancels", true, {POWER_KEY(3000u, 200u)}, .len = 1001, .outcome = BOOT_START_APP,
          .fail = SH01B_FAIL_ABORTED},
@@ -239,15 +271,6 @@ static void scenarios(void) {
          .outcome = BOOT_START_APP, .new_app = true},
         {"power key ignored during the transfer", true, {HOLD, POWER_KEY(6000u, 500u)}, .len = SH01B_APP_MAX,
          .outcome = BOOT_START_APP, .new_app = true},
-        {"no app: M held since before, power tapped", false, {M_KEY(0u, FOREVER), POWER_KEY(3000u, 200u)},
-         .len = 1001, .outcome = BOOT_STAY, .fail = SH01B_FAIL_TIMEOUT},
-        {"no app: M held since before, a bounce", false, {M_KEY(0u, 3000u), M_KEY(3020u, FOREVER)}, .len = 1001,
-         .outcome = BOOT_STAY, .fail = SH01B_FAIL_TIMEOUT},
-        /* Seen up on one read only: not the 50 ms a release needs */
-        {"no app: M held since before, let go between reads", false, {M_KEY(0u, 3050u), M_KEY(3150u, FOREVER)},
-         .len = 1001, .outcome = BOOT_STAY, .fail = SH01B_FAIL_TIMEOUT},
-        {"a bounce in the hold", true, {M_KEY(3000u, 1000u), M_KEY(4020u, 1500u)}, .len = 1001,
-         .outcome = BOOT_START_APP, .new_app = true},
         /* Reads 290 ms apart, just under the gap limit, still time the hold */
         {"slow bus, hold M", true, {M_KEY(3000u, 3000u)}, .stall_ms = 270u, .len = 1001, .outcome = BOOT_START_APP,
          .new_app = true},
@@ -256,8 +279,12 @@ static void scenarios(void) {
         {"slow bus: the hold counts from when M is read", true, {M_KEY(3361u, 2200u)}, .stall_ms = 270u,
          .len = 1001, .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
         /* Reads 310 ms apart, just over the gap limit */
-        {"stalled bus: the hold starts over", true, {M_KEY(3000u, 3000u)}, .stall_ms = 290u, .len = 1001,
+        {"stalled bus spends the hold", true, {M_KEY(3000u, 3000u)}, .stall_ms = 290u, .len = 1001,
          .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
+        /* One 420 ms gap: holding on approves nothing, a new hold does */
+        {"one stall mid-hold, then release and hold again", true, {M_KEY(3000u, 6000u), M_KEY(9500u, 2500u)},
+         .stall_ms = 400u, .stall_at = 4000u, .len = 1001, .outcome = BOOT_START_APP, .new_app = true,
+         .not_before = 11500u},
         {"bridge gone before the hold ends", true, {HOLD}, .lost_after = 30u, .len = 1001,
          .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
         /* The bridge */
@@ -271,9 +298,9 @@ static void scenarios(void) {
          .fail = SH01B_FAIL_ABORTED},
         {"out of order chunks", true, {HOLD}, .reorder = true, .len = 1001, .outcome = BOOT_START_APP,
          .new_app = true},
-        {"too long", true, {HOLD}, .len = SH01B_APP_MAX + 1u, .outcome = BOOT_START_APP, .fail = SH01B_FAIL_HEADER},
-        /* Length 0 offers nothing: the record and the app stay as they are */
-        {"empty offer", true, {HOLD}, .len = 0u, .outcome = BOOT_START_APP, .fail = SH01B_FAIL_HEADER},
+        /* Not an offer: the hold is spent, the record and the app stay as they are */
+        {"too long", true, {HOLD}, .len = SH01B_APP_MAX + 1u, .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
+        {"empty offer", true, {HOLD}, .len = 0u, .outcome = BOOT_START_APP, .fail = SH01B_FAIL_TIMEOUT},
         {"crc mismatch", true, {HOLD}, .len = 1001, .crc_xor = 1u, .outcome = BOOT_STAY, .fail = SH01B_FAIL_CRC},
         {"not a SmartSovol app", true, {HOLD}, .len = 1001, .foreign = true, .outcome = BOOT_STAY,
          .fail = SH01B_FAIL_HEADER},
@@ -288,7 +315,7 @@ static void scenarios(void) {
         CHECK(fail_seen == s->fail && failed_shown == (s->fail != 0u));
         CHECK(done_seen == s->new_app && done_shown == s->new_app);
         if (s->new_app) {
-            CHECK(boot_app_valid());
+            CHECK(boot_app_valid() && approved_at >= s->not_before);
             CHECK(memcmp(&flash[SH01B_APP_BASE], image, s->len) == 0);
         } else if (s->outcome == BOOT_START_APP) {
             /* Refused before the record was touched: the old app runs on. */

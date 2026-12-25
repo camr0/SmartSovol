@@ -69,7 +69,7 @@ typedef enum {
 typedef enum {
     SH01B_FAIL_NONE     = 0,
     SH01B_FAIL_TIMEOUT  = 2, /* not approved, or no data progress, in time */
-    SH01B_FAIL_HEADER   = 3, /* bad length, or not a SmartSovol app (version not checked) */
+    SH01B_FAIL_HEADER   = 3, /* not a SmartSovol app (version not checked) */
     SH01B_FAIL_FLASH    = 4, /* erase/program/readback error */
     SH01B_FAIL_CRC      = 5, /* written image does not match its CRC-32 */
     SH01B_FAIL_ABORTED  = 6  /* the bridge sent ABORT, or a key other than M was pressed */

@@ -172,7 +172,7 @@ struct Rig {
     // holds M until the bootloader accepts, then lets go.
     void holdM() {
         key = BOOT_KEY_NONE;
-        exchanges(SH01_BOOT_RELEASE_MS / SH01B_POLL_IDLE_MS + 1);
+        exchanges(SH01_BOOT_RELEASE_MS / SH01B_POLL_IDLE_MS + 2);  // up on two reads 50 ms apart
         key = BOOT_KEY_M;
         untilStateChanges();
         key = BOOT_KEY_NONE;

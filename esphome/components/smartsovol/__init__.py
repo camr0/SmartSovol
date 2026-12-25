@@ -5,16 +5,20 @@ that clients (the Moonraker plugin) use, so renaming one breaks those clients.
 """
 
 from pathlib import Path
+import struct
+import zlib
 
 import esphome.codegen as cg
 from esphome import pins
 from esphome.components import (
     binary_sensor,
+    button,
     esp32,
     number,
     select,
     sensor,
     switch,
+    text,
     text_sensor,
 )
 import esphome.config_validation as cv
@@ -33,14 +37,17 @@ from esphome.const import (
     UNIT_MINUTE,
     UNIT_PERCENT,
 )
+from esphome.core import CORE
 import esphome.final_validate as fv
 
 AUTO_LOAD = [
     "binary_sensor",
+    "button",
     "number",
     "select",
     "sensor",
     "switch",
+    "text",
     "text_sensor",
 ]
 
@@ -50,6 +57,13 @@ PROTOCOL_DIR = Path(__file__).resolve().parents[3] / "protocol"
 
 CONF_SDA = "sda"
 CONF_SCL = "scl"
+CONF_DRYER_FIRMWARE_FILE = "dryer_firmware_file"
+CONF_IMAGE_ID = "dryer_image_id"
+
+# protocol/sh01_boot.h
+APP_MAX = 0x5600
+INFO_OFFSET = 0xC0
+INFO_MAGIC = 0x57465353  # "SSFW"
 
 ns = cg.esphome_ns.namespace("smartsovol")
 SmartSovol = ns.class_("SmartSovol", cg.Component)
@@ -57,6 +71,8 @@ DryingSwitch = ns.class_("DryingSwitch", switch.Switch)
 LiveNumber = ns.class_("LiveNumber", number.Number)
 ProfileNumber = ns.class_("ProfileNumber", number.Number)
 ProfileSelect = ns.class_("ProfileSelect", select.Select)
+UpdateButton = ns.class_("UpdateButton", button.Button)
+UpdateCodeText = ns.class_("UpdateCodeText", text.Text)
 op = cg.global_ns.enum("sh01r_op_t")
 
 # The start profiles the dryer supports (docs/REMOTE_HC32.md).
@@ -111,6 +127,48 @@ TEXT_SENSORS = {
     "dryer_firmware": ("Dryer firmware", dict(entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
 }
 
+# Created only with dryer_firmware_file. key: (name, schema options)
+UPDATE_TEXT_SENSORS = {
+    "dryer_update": ("Dryer update", dict(icon="mdi:update")),
+    "bundled_dryer_firmware": (
+        "Bundled dryer firmware",
+        dict(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    ),
+}
+# key: (name, cancels)
+UPDATE_BUTTONS = {
+    "update_dryer_firmware": ("Update dryer firmware", False),
+    "cancel_dryer_update": ("Cancel dryer update", True),
+}
+
+
+def load_dryer_image(path):
+    """The HC32 app binary as (bytes, CRC-32, major, minor); cv.Invalid if unusable."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError as err:
+        raise cv.Invalid(
+            f"Can't read the dryer firmware {path}: {err.strerror}. "
+            "Build it first: make -C firmware/hc32 app"
+        ) from err
+    if not INFO_OFFSET + 8 <= len(data) <= APP_MAX:
+        raise cv.Invalid(
+            f"Dryer firmware {path} is {len(data)} bytes; it must be {INFO_OFFSET + 8}..{APP_MAX}"
+        )
+    magic, major, minor = struct.unpack_from("<IBB", data, INFO_OFFSET)
+    if magic != INFO_MAGIC:
+        raise cv.Invalid(
+            f"Dryer firmware {path} has no SmartSovol app info (\"SSFW\") at 0x{INFO_OFFSET:X}. "
+            "Use the application binary (sovol_sh01_app.bin), not the full or stock image"
+        )
+    return data, zlib.crc32(data), major, minor
+
+
+def _dryer_firmware_file(value):
+    path = CORE.relative_config_path(cv.string(value)).resolve()
+    load_dryer_image(path)
+    return str(path)
+
 
 def _entity(key, name, schema):
     return {cv.Optional(key, default={CONF_NAME: name}): schema}
@@ -121,6 +179,9 @@ def _schema():
         cv.GenerateID(): cv.declare_id(SmartSovol),
         cv.Required(CONF_SDA): pins.internal_gpio_output_pin_number,
         cv.Required(CONF_SCL): pins.internal_gpio_output_pin_number,
+        # The HC32 app binary to offer the dryer, relative to this YAML file.
+        cv.Optional(CONF_DRYER_FIRMWARE_FILE): _dryer_firmware_file,
+        cv.GenerateID(CONF_IMAGE_ID): cv.declare_id(cg.uint8),
         # DISABLED: restoring a switch state at boot would send START or STOP.
         **_entity(
             "drying",
@@ -137,8 +198,15 @@ def _schema():
         schema |= _entity(key, name, sensor.sensor_schema(**options))
     for key, (name, device_class) in BINARY_SENSORS.items():
         schema |= _entity(key, name, binary_sensor.binary_sensor_schema(device_class=device_class))
-    for key, (name, options) in TEXT_SENSORS.items():
+    for key, (name, options) in (TEXT_SENSORS | UPDATE_TEXT_SENSORS).items():
         schema |= _entity(key, name, text_sensor.text_sensor_schema(**options))
+    for key, (name, _) in UPDATE_BUTTONS.items():
+        schema |= _entity(key, name, button.button_schema(UpdateButton, icon="mdi:update"))
+    schema |= _entity(
+        "dryer_update_code",
+        "Dryer update code",
+        text.text_schema(UpdateCodeText, icon="mdi:numeric", mode="TEXT"),
+    )
     return cv.Schema(schema).extend(cv.COMPONENT_SCHEMA)
 
 
@@ -193,3 +261,25 @@ async def to_code(config):
     for key in TEXT_SENSORS:
         entity = await text_sensor.new_text_sensor(config[key])
         cg.add(getattr(var, f"set_{key}_text_sensor")(entity))
+
+    if CONF_DRYER_FIRMWARE_FILE in config:
+        await _update_to_code(var, config)
+
+
+async def _update_to_code(var, config):
+    data, crc, major, minor = load_dryer_image(config[CONF_DRYER_FIRMWARE_FILE])
+    image = cg.progmem_array(config[CONF_IMAGE_ID], list(data))
+    cg.add(var.set_dryer_image(image, len(data), crc, major, minor))
+
+    for key in UPDATE_TEXT_SENSORS:
+        entity = await text_sensor.new_text_sensor(config[key])
+        cg.add(getattr(var, f"set_{key}_text_sensor")(entity))
+    for key, (_, cancels) in UPDATE_BUTTONS.items():
+        entity = await button.new_button(config[key])
+        await cg.register_parented(entity, var)
+        cg.add(entity.set_cancel(cancels))
+    # Empty is allowed: the entity clears itself after each code.
+    code = await text.new_text(
+        config["dryer_update_code"], min_length=0, max_length=4, pattern="[0-9]{4}"
+    )
+    await cg.register_parented(code, var)

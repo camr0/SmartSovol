@@ -2,7 +2,8 @@
 
 const char *outcomeName(Outcome o) {
     static const char *const names[] = {"none",   "pending", "ok",      "bad_range", "bad_state",
-                                        "bad_op", "fault",   "unknown", "offline",   "busy"};
+                                        "bad_op", "fault",   "unknown", "offline",   "busy",
+                                        "updating"};
     return names[static_cast<uint8_t>(o)];
 }
 

@@ -64,7 +64,8 @@ typedef enum {
     SH01R_OP_STOP          = 2,
     SH01R_OP_SET_TEMP      = 3, /* temp_c, while drying */
     SH01R_OP_SET_FAN       = 4, /* fan_pct, while drying */
-    SH01R_OP_SET_REMAINING = 5  /* minutes, while drying */
+    SH01R_OP_SET_REMAINING = 5, /* minutes, while drying */
+    SH01R_OP_ENTER_UPDATE  = 6  /* not while drying; reboots into the bootloader (docs/UPDATE.md) */
 } sh01r_op_t;
 
 typedef enum {

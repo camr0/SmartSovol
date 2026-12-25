@@ -85,7 +85,8 @@ def notes(version):
 
 - **Home Assistant, prebuilt bridge:** the update appears under *Settings → Updates* as
   **Bridge firmware**. If this release brings new dryer firmware, **Dryer firmware** follows
-  once the bridge has updated; installing it needs the code shown on the dryer.
+  once the bridge has updated; installing it needs
+  someone at the dryer to hold M until flashing starts.
 - **New bridge:** use the web installer at https://camr0.github.io/SmartSovol/.
 - **Your own build:** check out `v{version}` and build `esphome/smartsovol.yaml`.
 - **First dryer flash over USB:** `sovol_sh01_full.bin` (bootloader and firmware), see

@@ -23,7 +23,7 @@ First release.
   firmware** update; images are signed with the project's release key.
 - Dryer firmware updates over Wi-Fi: Home Assistant shows **Dryer firmware**
   when the bridge carries a newer version. Installing it needs someone at the
-  dryer to hold its M key for 2 seconds.
+  dryer to hold its M key until flashing starts (about 2 seconds).
 - Dryer firmware 1.1 with bootloader 2.0, based on Sovol_SH01mod 1.5.1: remote
   control over I2C, and updates from the bridge approved at the dryer. The first install
   goes over USB (`sovol_sh01_full.bin`).

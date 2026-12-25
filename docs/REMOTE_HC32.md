@@ -86,8 +86,9 @@ Results:
   cycle restored after power loss runs; any start or edit clears it.
 - `profile` is always `0xFF`: the controller does not record which preset
   started a cycle.
-- `fw_major.fw_minor` = 1.1. The version string in Flash is
-  `1.5.1 SmartSovol 1.1`; `FW_VERSION` is unchanged.
+- `fw_major.fw_minor` is `SMARTSOVOL_FW_MAJOR`/`MINOR` from `src/config.h`.
+  The version string in Flash is `1.5.1 SmartSovol <major>.<minor>`;
+  `FW_VERSION` is unchanged.
 
 ## Scheduling
 

@@ -246,7 +246,7 @@ int main(void) {
         CHECK(seen.remaining_min == rows[row].remaining && seen.total_min == rows[row].total);
         CHECK(heater == (rows[row].state == SH01R_STATE_DRYING));
         CHECK(light == (rows[row].state != SH01R_STATE_OFF));
-        CHECK(seen.fw_major == 1u && seen.fw_minor == 1u && seen.profile == 0xFFu);
+        CHECK(seen.fw_major == SMARTSOVOL_FW_MAJOR && seen.fw_minor == SMARTSOVOL_FW_MINOR && seen.profile == 0xFFu);
         CHECK(reboots == (rows[row].op == SH01R_OP_ENTER_UPDATE && rows[row].result == SH01R_RES_OK));
     }
 

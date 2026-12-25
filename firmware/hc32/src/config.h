@@ -4,7 +4,7 @@
 #define FW_VERSION "1.5.1"
 /* SmartSovol additions, reported over the remote link. */
 #define SMARTSOVOL_FW_MAJOR 1
-#define SMARTSOVOL_FW_MINOR 1
+#define SMARTSOVOL_FW_MINOR 2
 #define SH01_STR_(x) #x
 #define SH01_STR(x) SH01_STR_(x)
 #define SMARTSOVOL_FW_VERSION SH01_STR(SMARTSOVOL_FW_MAJOR) "." SH01_STR(SMARTSOVOL_FW_MINOR)

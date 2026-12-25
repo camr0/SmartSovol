@@ -297,7 +297,7 @@ curl -u $A $H/text_sensor/Last%20command
 ## Development
 
 ```sh
-pio test -d esphome/test      # from the repo root: host tests (link, command log, update)
+pio test -d esphome/test      # from the repo root: host tests (link, command log, update against the real bootloader core)
 ```
 
 `components/smartsovol/` holds the component. `dryer_link`, `dryer_update` and
@@ -317,5 +317,10 @@ cd esphome && esphome -s dryer_firmware_file test/fixture_app.bin compile smarts
 - That the bus stays healthy for the AHT20 while the ESP32 boots, reboots and updates,
   and during flash writes (profile changes, OTA).
 - The whole dryer firmware update: the bootloader's 2 ms polls, the 28-byte
-  replies, and that the code reply goes out exactly once (it relies on the
-  slave's R/W bit at address match).
+  replies, and that each reply is loaded before the dryer's next read. A
+  typed code stays in the reply until the dryer's status shows it was taken;
+  the dryer ignores the repeats (shown under 3 s, or the guess just refused).
+- The bootloader's noise source: that the watchdog counter can be read and its
+  timing varies, so updates don't fail with `Ent`.
+- The fault handler in the bootloader (checked only under qemu), the panel
+  keys in update mode, and that the kept RAM survives a reset.

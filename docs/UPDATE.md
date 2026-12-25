@@ -16,9 +16,11 @@ Wire format and constants: `protocol/sh01_boot.h`.
   codes are allowed per power cycle, not per session: ABORT, a timeout or a
   reset does not give tries back. The last one fails the update and locks
   updates out until the dryer is power-cycled (see Lockout).
-- The bootloader holds the approval logic and never writes its own pages, so no
-  update and no app can remove the check. Installing or replacing the
-  bootloader needs the USB adapter on J1 (ROM UART ISP).
+- The bootloader holds the approval logic and never writes its own pages, so
+  an unapproved update can't remove the check. Approved images are trusted:
+  an app has full Flash access and could replace the bootloader. Otherwise,
+  installing or replacing the bootloader needs the USB adapter on J1 (ROM UART
+  ISP).
 - Guessing needs the power switch. A guess counts only after its code has
   been shown for 3 s, and each power cycle allows `SH01B_CODE_TRIES` (3)
   guesses in all, however they are spread over sessions. At 1 in 10,000 each,
@@ -115,21 +117,25 @@ wrong code, or `Ent` when the noise check failed.
 3. Home Assistant shows "enter the code on the dryer". The person types it into
    **Dryer update code**. The bridge replies `CODE` with the code and the
    image header (length, CRC-32, version).
-4. Wrong code: the miss is counted, tries left drops, a new code is shown. Right code: the
-   bootloader checks the header (length 1..`SH01B_APP_MAX`), erases the app
-   record page first, then the app pages it needs, and switches to RECEIVING.
+4. Wrong code: the miss is counted, tries left drops, a new code is shown.
+   Right code: the bootloader checks the length (1..`SH01B_APP_MAX`; the
+   version is not checked, so downgrades are allowed), erases the app record
+   page first, then the app pages it needs, and switches to RECEIVING.
    A `CODE` reply is ignored if its code has been on the display for less than
    3 s, or if it repeats the guess just refused, so the bridge keeps offering
    one typed code until the status changes. Out of tries: FAILED/CODE and the
    lockout.
 5. RECEIVING: each status names `want_offset`. After every status the bridge
-   loads a `DATA` reply for that offset; the bootloader writes a chunk only if
-   its offset is the one it wants, and re-asks otherwise. The display shows
-   progress.
+   loads a `DATA` reply, which the bootloader reads at its next exchange. If
+   the reply already loaded carries `want_offset`, the bootloader is about to
+   take it, so the bridge loads the following chunk; otherwise it loads
+   `want_offset`. The bootloader writes a chunk only if its offset is the one
+   it wants, and re-asks otherwise. So a chunk arrives on nearly every
+   exchange, and a lost reply costs one. The display shows progress.
 6. After the last chunk the bootloader computes the CRC-32 over the written
-   flash. Match: check that it is a SmartSovol app (info magic at +0xC0, initial
-   SP in RAM, reset vector inside the image; else FAILED/HEADER, since a foreign
-   image would reset-loop until ISP), write the app record (commit word last),
+   flash. Match: check that it is a SmartSovol app (info magic at +0xC0,
+   initial SP in RAM up to `SH01B_RAM_KEPT`, reset vector inside the image;
+   else FAILED/HEADER, since a foreign image would reset-loop until ISP), write the app record (commit word last),
    report DONE for 1 s, start the app. Mismatch or flash error: FAILED.
 7. FAILED or timeout: if a valid app remains, report FAILED for 1 s and start
    it; else go back to WAIT_CODE with a new code and the tries left, unless

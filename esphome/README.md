@@ -205,12 +205,12 @@ meanwhile. The new release may bring new dryer firmware, which shows up as the
 | Entity | Type | Notes |
 |---|---|---|
 | Drying | switch | on = the dryer is drying. Turning it on sends START with the start profile, also while drying (it replaces the cycle). Off sends STOP |
-| Start temperature | number | 40–70 °C, step 5. Start profile, stored on the ESP32, sends nothing |
-| Start duration | select | `1 h` `2 h` `3 h` `4 h` `5 h` `6 h` `8 h` `10 h` `12 h` `18 h` `24 h` `32 h` `48 h` `72 h` `96 h`. Start profile |
-| Start fan | number | 10–100 %, step 10. Start profile |
 | Target temperature | number | the dryer's setting, 40–70 °C. Works while drying |
 | Fan speed | number | the dryer's setting, 10–100 %. Works while drying |
 | Remaining time | number | 1–5760 min. Works while drying |
+| Start temperature | number | 40–70 °C, step 5. Configuration. Start profile, stored on the ESP32, sends nothing |
+| Start duration | select | `1 h` `2 h` `3 h` `4 h` `5 h` `6 h` `8 h` `10 h` `12 h` `18 h` `24 h` `32 h` `48 h` `72 h` `96 h`. Configuration. Start profile |
+| Start fan | number | 10–100 %, step 10. Configuration. Start profile |
 | State | text sensor | `off` `standby` `drying` `finished` `fault`, `updating`, or `offline` |
 | Last command | text sensor | `<n> <op> <outcome>`, see below |
 | Chamber temperature, Humidity | sensor | unknown when the dryer has no reading |

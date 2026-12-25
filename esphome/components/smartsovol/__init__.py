@@ -190,10 +190,18 @@ def _schema():
             "Drying",
             switch.switch_schema(DryingSwitch, default_restore_mode="DISABLED", icon="mdi:tumble-dryer"),
         ),
-        **_entity("start_duration", "Start duration", select.select_schema(ProfileSelect)),
+        **_entity(
+            "start_duration",
+            "Start duration",
+            select.select_schema(ProfileSelect, entity_category=ENTITY_CATEGORY_CONFIG),
+        ),
     }
     for key, (name, *_, unit) in PROFILE_NUMBERS.items():
-        schema |= _entity(key, name, number.number_schema(ProfileNumber, unit_of_measurement=unit))
+        schema |= _entity(
+            key,
+            name,
+            number.number_schema(ProfileNumber, unit_of_measurement=unit, entity_category=ENTITY_CATEGORY_CONFIG),
+        )
     for key, (name, _, _, _, unit, _) in LIVE_NUMBERS.items():
         schema |= _entity(key, name, number.number_schema(LiveNumber, unit_of_measurement=unit))
     for key, (name, options) in SENSORS.items():

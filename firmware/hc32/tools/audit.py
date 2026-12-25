@@ -84,7 +84,7 @@ def audit():
     required = {"controller_task", "sensor_task", "bus_read", "bus_write",
                 "lcd_temperature_humidity", "lcd_time", "hal_adc", "hal_clock_ok", "hal_heater",
                 "storage_init", "storage_save", "storage_disarm", "Flash_WriteWord", "Flash_SectorErase",
-                "sensor_overheated", "sensor_primary_fault", "lcd_fan_percent", "lcd_profile", "profile_get",
+                "sensor_overheated", "sensor_primary_fault", "lcd_fan_percent", "lcd_text", "profile_get",
                 "actuators_tick_1ms", "actuators_error_signal", "actuators_fan",
                 "hal_fan_percent", "hal_tone_drive", "Bt_Run", "Bt_ARRSet"}
     require("firmware_version" in symbols and (VERSION + "\0").encode() in raw, "Embedded version missing")

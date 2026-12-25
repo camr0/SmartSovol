@@ -340,7 +340,7 @@ static void render(uint32_t now) {
     else if (target_view)
         lcd_set_temperature(state.target_c);
     else if (state.menu == MENU_PROFILE)
-        lcd_profile(profile_get(state.profile)->name);
+        lcd_text(profile_get(state.profile)->name);
     else if (state.menu == MENU_TEMP)
         lcd_set_temperature(edit_target);
     else if (state.menu == MENU_TIME)

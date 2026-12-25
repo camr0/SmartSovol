@@ -2,11 +2,22 @@
 #include "config.h"
 #include "ddl.h"
 #include "flash.h"
+#include "sh01_boot.h"
 #include "sysctrl.h"
+
+/* The only range each image may erase or program: the settings journal for
+ * the app, the app and its record for the bootloader. */
+#ifdef SH01_BOOTLOADER
+#define WRITABLE_BASE SH01B_APP_BASE
+#define WRITABLE_END (SH01B_RECORD_BASE + SH01B_PAGE_BYTES)
+#else
+#define WRITABLE_BASE SH01_JOURNAL_BASE
+#define WRITABLE_END (SH01_JOURNAL_BASE + SH01_JOURNAL_PAGES * SH01_JOURNAL_PAGE_BYTES)
+#endif
 
 static bool prepared;
 static bool address_ok(uint32_t address) {
-    return address >= SH01_JOURNAL_BASE && address <= 0x7FFCu && (address & 3u) == 0u;
+    return address >= WRITABLE_BASE && address < WRITABLE_END && (address & 3u) == 0u;
 }
 static bool prepare(void) {
     uint32_t hz;

@@ -81,7 +81,7 @@ void lcd_set_temperature(uint8_t t) { (void)t; }
 void lcd_time(uint32_t s, bool set, bool w) { (void)s, (void)set, (void)w; }
 void lcd_error(uint8_t e) { (void)e; }
 void lcd_fan_percent(uint8_t p) { (void)p; }
-void lcd_profile(const char *name) { (void)name; }
+void lcd_text(const char *name) { (void)name; }
 void bus_stretch_budget(unsigned polls) { (void)polls; }
 void bus_recover(void) {}
 bus_error_t bus_last_error(void) { return BUS_OK; }

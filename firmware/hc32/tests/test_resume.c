@@ -87,7 +87,7 @@ void lcd_temperature_humidity(int16_t t, uint16_t rh, bool work) {
     (void)work;
 }
 void lcd_missing(void) {}
-void lcd_profile(const char *name) { (void)name; }
+void lcd_text(const char *name) { (void)name; }
 void lcd_set_temperature(uint8_t t) { (void)t; }
 void lcd_time(uint32_t t, bool setting, bool work) {
     (void)t;

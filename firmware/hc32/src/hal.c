@@ -165,7 +165,7 @@ bool hal_early_init(void) {
     adc_ready = Adc_Init(&a) == Ok;
     return adc_ready && ok;
 }
-bool hal_lcd_pins_init(void) {
+bool hal_tone_init(void) {
     stc_bt_cfg_t c;
     DDL_ZERO_STRUCT(c);
     c.enPRS = BtPCLKDiv8;
@@ -177,6 +177,9 @@ bool hal_lcd_pins_init(void) {
     if (tone_clock < 4000u || tone_clock > 4000000u)
         return false;
     tone_ready = true;
+    return true;
+}
+bool hal_lcd_pins_init(void) {
     if (Sysctrl_SetFunc(SysctrlSWDUseIOEn, TRUE) != Ok)
         return false;
     return pin_cfg(GpioPort2, GpioPin7, false, true, false, false) &&

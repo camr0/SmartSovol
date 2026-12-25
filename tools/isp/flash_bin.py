@@ -15,7 +15,8 @@ from isp import IspError, Programmer, vector_table_error
 def main() -> None:
     ap = argparse.ArgumentParser(description="Flash a raw .bin to a Sovol SH01 and verify it.")
     ap.add_argument("port", help="serial port, e.g. /dev/cu.usbserial-XXXX")
-    ap.add_argument("image", help="raw binary linked at 0x00000000, at most 32 KiB")
+    ap.add_argument("image", help="raw binary linked at 0x00000000, at most 32 KiB "
+                                  "(SmartSovol: firmware/hc32/build/sovol_sh01_full.bin)")
     args = ap.parse_args()
 
     with open(args.image, "rb") as f:

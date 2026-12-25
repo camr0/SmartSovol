@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 bool hal_early_init(void);
+bool hal_tone_init(void);
+/* P27 and P31 from SWD to LCD data and fan (fan off). */
 bool hal_lcd_pins_init(void);
 bool hal_clock_init(void);
 bool hal_clock_ok(void);

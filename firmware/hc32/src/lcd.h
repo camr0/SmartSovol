@@ -10,5 +10,10 @@ void lcd_set_temperature(uint8_t temperature);
 void lcd_time(uint32_t seconds, bool setting, bool work);
 void lcd_error(uint8_t code);
 void lcd_fan_percent(uint8_t percent);
-void lcd_profile(const char *name);
+/* Letter, two digits, percent sign; "1" in front of 100. */
+void lcd_letter_percent(char letter, uint8_t percent);
+/* Up to four letters from the set in lcd.c, e.g. profile names. */
+void lcd_text(const char *text);
+/* Four ASCII digits. */
+void lcd_digits(const uint8_t ascii[4]);
 #endif

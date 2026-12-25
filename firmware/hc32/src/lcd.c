@@ -124,15 +124,6 @@ void lcd_error(uint8_t code) {
     digit(3u, digits[code % 10u]);
     flush();
 }
-void lcd_fan_percent(uint8_t percent) {
-    clear();
-    digit(0u, 0x71u); /* F */
-    if (percent >= 100u)
-        digit(1u, digits[1]);
-    number(2u, percent);
-    ram[14] = 2u; /* percent only */
-    flush();
-}
 /* Seven-segment approximations; I shares the segments of 1, T uses the t glyph. */
 static uint8_t letter(char c) {
     switch (c) {
@@ -141,10 +132,14 @@ static uint8_t letter(char c) {
     case 'A': return 0x77u;
     case 'b': return 0x7Cu;
     case 'C': return 0x39u;
+    case 'd': return 0x5Eu;
     case 'E': return 0x79u;
+    case 'F': return 0x71u;
     case 'G': return 0x3Du;
     case 'H': return 0x76u;
     case 'L': return 0x38u;
+    case 'n': return 0x54u;
+    case 'o': return 0x5Cu;
     case 'P': return 0x73u;
     case 'S': return 0x6Du;
     case 'T': case 't': return 0x78u;
@@ -152,9 +147,25 @@ static uint8_t letter(char c) {
     default: return 0u;
     }
 }
-void lcd_profile(const char *name) {
+void lcd_text(const char *text) {
     clear();
-    for (unsigned i = 0u; i < 4u && name[i]; ++i)
-        digit(i, letter(name[i]));
+    for (unsigned i = 0u; i < 4u && text[i]; ++i)
+        digit(i, letter(text[i]));
+    flush();
+}
+void lcd_letter_percent(char c, uint8_t percent) {
+    clear();
+    digit(0u, letter(c));
+    if (percent >= 100u)
+        digit(1u, digits[1]);
+    number(2u, percent);
+    ram[14] = 2u; /* percent only */
+    flush();
+}
+void lcd_fan_percent(uint8_t percent) { lcd_letter_percent('F', percent); }
+void lcd_digits(const uint8_t ascii[4]) {
+    clear();
+    for (unsigned i = 0u; i < 4u; ++i)
+        digit(i, digits[(uint8_t)(ascii[i] - '0') % 10u]);
     flush();
 }

@@ -114,7 +114,7 @@ void lcd_fan_percent(uint8_t percent) {
     screen = SCREEN_FAN;
     shown = percent;
 }
-void lcd_profile(const char *name) {
+void lcd_text(const char *name) {
     screen = SCREEN_PROFILE;
     memcpy(shown_name, name, sizeof shown_name);
 }

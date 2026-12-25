@@ -126,12 +126,14 @@ class Tools(unittest.TestCase):
 
     def test_flash_bin(self):
         image = STOCK[:8] + b"new firmware" * 20
+        app = image[:0xC0] + struct.pack("<I", isp.APP_INFO_MAGIC) + image[0xC4:]
         cases = [
             # name, image, chip, succeeds, erased
             ("good", image, FakeChip(), True, True),
             ("verify mismatch", image, FakeChip(bad_write=True), False, True),
             ("too big", image.ljust(isp.FLASH_SIZE + 1, b"\0"), FakeChip(), False, False),
             ("not firmware", b":020000040000FA\n", FakeChip(), False, False),
+            ("app without bootloader", app, FakeChip(), False, False),
         ]
         for name, data, chip, succeeds, erased in cases:
             with self.subTest(name):

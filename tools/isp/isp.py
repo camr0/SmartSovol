@@ -16,6 +16,7 @@ from hexpatch import write_ihex  # noqa: E402,F401  (re-exported for backup.py)
 
 SHIM_PATH = os.path.join(FLASHER, "m_flash.hc005")
 FLASH_SIZE = 0x8000
+APP_INFO_OFFSET, APP_INFO_MAGIC = 0xC0, 0x57465353  # protocol/sh01_boot.h
 READ_PAGE = 256
 MAX_BLOCK = 512  # the shim's frame buffer holds 512 data bytes
 
@@ -33,6 +34,9 @@ def vector_table_error(image: bytes) -> Optional[str]:
     """Why `image` cannot be a bootable HC32F005 flash image, or None."""
     if not 8 <= len(image) <= FLASH_SIZE:
         return f"size is {len(image)} bytes, expected 8..{FLASH_SIZE}"
+    if len(image) >= APP_INFO_OFFSET + 4 and \
+            struct.unpack_from("<I", image, APP_INFO_OFFSET)[0] == APP_INFO_MAGIC:
+        return "this is the app the bootloader starts at 0x1800; flash sovol_sh01_full.bin"
     stack, reset = struct.unpack_from("<II", image)
     if not (0x20000000 < stack <= 0x20001000 and stack % 4 == 0):
         return f"initial stack pointer 0x{stack:08X} is not in RAM"

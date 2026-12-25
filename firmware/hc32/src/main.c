@@ -38,7 +38,7 @@ int32_t main(void) {
         Wdt_Feed();
         sensor_task(hal_millis());
     }
-    if (!ready || !hal_lcd_pins_init())
+    if (!ready || !hal_tone_init() || !hal_lcd_pins_init())
         failed();
     lcd_init();
     controller_init(hal_millis());

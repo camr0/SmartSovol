@@ -127,8 +127,8 @@ due during an exchange is late by at most that exchange.
 |---|---|---|---|
 | upstream 1.5.1 | 13420 | 4 | 248 |
 | with remote link | 15020 | 4 | 268 |
-| 1.1, started by the bootloader | 15200 | 4 | 264 |
-| bootloader 1.0 | 5472 | 4 | 60 |
+| 1.1, started by the bootloader | 15204 | 4 | 264 |
+| bootloader 2.0 | 5144 | 4 | 52 |
 
 The app runs from 0x1800 and ends near 0x5360 (limit 0x6E00, the app record).
 The bootloader is limited to 6144 bytes by its linker script. The remote link

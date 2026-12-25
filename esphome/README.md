@@ -217,8 +217,7 @@ meanwhile. The new release may bring new dryer firmware, which shows up as the
 | Total time, Error code, Plate NTC | sensor | minutes; E-code; raw ADC mean |
 | Dryer online, Heater, Fan running | binary sensor | |
 | Dryer firmware | text sensor | `<major>.<minor>` |
-| Dryer firmware | update | installed = the dryer's firmware, latest = the one this bridge carries. Unknown until the bridge has heard the dryer. Install always asks the dryer, and a refusal shows in its notes and in `Dryer update`; see below. Only with `dryer_firmware_file`, like the three below |
-| Dryer update code | text | the 4-digit code the dryer shows. Under *Configuration* |
+| Dryer firmware | update | installed = the dryer's firmware, latest = the one this bridge carries. Unknown until the bridge has heard the dryer. Install always asks the dryer, and a refusal shows in its notes and in `Dryer update`; see below. Only with `dryer_firmware_file`, like the two below |
 | Cancel dryer update | button | under *Configuration* |
 | Dryer update | text sensor | progress, see below. Under *Diagnostic*, disabled by default: the update's notes and progress bar show the same |
 
@@ -249,7 +248,6 @@ is `start`, `stop`, `set_temp`, `set_fan` or `set_remaining`.
 | `offline` | refused: no status from the dryer |
 | `busy` | refused: another command is still pending |
 | `updating` | refused: the dryer is being updated |
-| `locked` | update refused: too many wrong codes; power-cycle the dryer |
 
 The text is empty until the first attempt.
 
@@ -264,18 +262,14 @@ The dryer needs the SmartSovol bootloader, installed once over USB
 
 1. Stop drying. Press **Install** on the **Dryer firmware** update. It shows
    installing, and `Dryer update` (also shown in the update's notes) says
-   `waiting for dryer`; the dryer restarts into its bootloader and shows a
-   4-digit code. `State` reads `updating`.
-2. `Dryer update` says `enter the code shown on the dryer (3 tries left)`. Type
-   the code into **Dryer update code** (under *Configuration* on the device
-   page). The code proves that whoever approves
-   the update can see the dryer; it never leaves the dryer.
-3. A wrong code costs a try and the dryer shows a new one. Pressing any key
-   on the dryer cancels the update and returns to the old firmware. You can type a code
-   as soon as it appears; the bridge holds it until the dryer has shown it for
-   3 s. After 2 minutes without the right one the dryer goes back to its old
-   firmware. After 3 wrong codes it does too, and refuses further updates until
-   it is power-cycled: unplug it for a few seconds.
+   `waiting for dryer`; the dryer restarts into its bootloader, shows `UPd?`
+   and lights the M key. `State` reads `updating`.
+2. `Dryer update` says `hold M on the dryer for 2 seconds (power key cancels)`.
+   Hold **M** until the display shows `U` and a percentage. A short press does nothing,
+   and the hold must start after `UPd?` appears. Only someone at the dryer can
+   approve an update.
+3. The power key (or up) cancels and the dryer returns to its old firmware.
+   After 2 minutes without approval it goes back on its own.
 4. `flashing NN%` while the image is written (about two minutes; the update
    shows the same percentage), then `done, now <version>`, and the dryer starts
    the new firmware. The update then shows the new version as installed.
@@ -284,30 +278,25 @@ The dryer needs the SmartSovol bootloader, installed once over USB
 |---|---|
 | `idle` | nothing asked since the bridge started |
 | `waiting for dryer` | asked; the dryer is restarting into its bootloader |
-| `enter the code shown on the dryer (N tries left)` | type the code |
-| `wrong code, enter the code shown on the dryer (N tries left)` | a new code is shown |
+| `hold M on the dryer for 2 seconds (power key cancels)` | the dryer shows `UPd?` |
 | `flashing NN%` | writing |
 | `done, now 1.1` | installed and verified |
 | `refused: dryer is drying` | stop the cycle first. Also: `dryer offline`, `dryer has a fault`, `dryer firmware can't update`, `another command is pending` |
-| `refused: too many wrong codes, power-cycle the dryer to try again` | locked out after 3 wrong codes |
-| `failed: <reason>` | `wrong code too many times, power-cycle the dryer to try again`, `timed out`, `dryer rejected the image`, `flash error`, `image check (CRC) failed`, `cancelled`, `dryer could not make a random code`, `dryer did not enter update mode`, `lost contact with the dryer` |
+| `failed: <reason>` | `timed out`, `dryer rejected the image`, `flash error`, `image check (CRC) failed`, `cancelled`, `dryer did not enter update mode`, `lost contact with the dryer`, `dryer bootloader is another version, reflash it over USB` |
 
 After a failure the dryer runs its old firmware if that is still intact;
-otherwise it stays in its bootloader and shows a new code, so an update can be
-retried at any time. After 3 wrong codes it shows `LoC` instead and issues no
-code until it is power-cycled. `Ent` (`dryer could not make a random code`)
-means its noise check failed at boot; it issues no code until it restarts.
-The 3 wrong codes count per power cycle, so cancelling or waiting does not
-give tries back.
+otherwise it stays in its bootloader and shows `UPd?` again, so an update can
+be retried at any time by holding M; the power key does nothing then, since
+there is no firmware to return to.
 
 **Cancel dryer update** ends an update at any point, also while the dryer is
-still restarting into its bootloader. Before the code is accepted the dryer
-keeps its old firmware; while flashing, the old firmware is already erased and
-the dryer waits in its bootloader with a new code. While the dryer is in its bootloader, the other commands
+still restarting into its bootloader. Before M is held the dryer keeps its
+old firmware; while flashing, the old firmware is already erased and the dryer
+waits in its bootloader, showing `UPd?`. While the dryer is in its bootloader, the other commands
 are refused with `updating` and its readings are unknown.
 
-If the bridge restarts mid-update, it picks up where the dryer is: enter the
-code if one is shown, or it continues sending the image.
+If the bridge restarts mid-update, it picks up where the dryer is: it offers
+the image again while `UPd?` shows, or continues sending it.
 
 ## REST API
 
@@ -385,7 +374,7 @@ This is about your own build; the prebuilt image is under [Prebuilt image](#preb
 
 - Anyone with the web password, the API key or the OTA password can start the
   heater or replace the bridge firmware. The dryer's own safety cutoffs still apply.
-- Replacing the dryer firmware also needs the code shown on the dryer's display.
+- Replacing the dryer firmware also needs someone to hold M on the dryer.
   [../docs/UPDATE.md](../docs/UPDATE.md) says what that does and doesn't protect.
 - The web server is plain HTTP with basic auth: the password can be read by
   anyone who can watch your network. **Don't expose the bridge to the internet.**
@@ -421,10 +410,7 @@ cd esphome && esphome -s dryer_firmware_file test/fixture_app.bin compile smarts
 - That the bus stays healthy for the AHT20 while the ESP32 boots, reboots and updates,
   and during flash writes (profile changes, OTA).
 - The whole dryer firmware update: the bootloader's 2 ms polls, the 28-byte
-  replies, and that each reply is loaded before the dryer's next read. A
-  typed code stays in the reply until the dryer's status shows it was taken;
-  the dryer ignores the repeats (shown under 3 s, or the guess just refused).
-- The bootloader's noise source: that the watchdog counter can be read and its
-  timing varies, so updates don't fail with `Ent`.
-- The fault handler in the bootloader (checked only under qemu), the panel
-  keys in update mode, and that the kept RAM survives a reset.
+  replies, and that each reply is loaded before the dryer's next read.
+- The fault handler in the bootloader (checked only under qemu), the M hold,
+  M's LED and the `UPd?` prompt in update mode, and that the kept RAM survives
+  a reset.

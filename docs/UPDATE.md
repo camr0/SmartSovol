@@ -1,74 +1,41 @@
 # Remote firmware update
 
 Updates the dryer's HC32 firmware over the I2C link to the ESP32 bridge. A
-person at the dryer approves each update by typing, in Home Assistant, a random
-code shown only on the dryer's display.
+person at the dryer approves each update by holding its **M** key for 2 s.
 
 Wire format and constants: `protocol/sh01_boot.h`.
 
 ## Security model
 
-- The approval code proves the person in Home Assistant can see the dryer. The
-  bootloader generates it and shows it only on the LCD; it never goes over I2C
-  from the dryer. A remote attacker, including one who controls the ESP32 or
-  Home Assistant, can't approve an update.
-- One try per code. A wrong code shows a new one. `SH01B_CODE_TRIES` wrong
-  codes are allowed per power cycle, not per session: ABORT, a timeout or a
-  reset does not give tries back. The last one fails the update and locks
-  updates out until the dryer is power-cycled (see Lockout).
+- Holding M proves someone is at the dryer. Only the bootloader reads the
+  keys, and approval never goes over I2C: a remote attacker, including one who
+  controls the ESP32 or Home Assistant, can't approve an update.
+- The hold must be continuous for `SH01B_HOLD_MS` (2 s) and must start during
+  the prompt: a key held since before the prompt, or stuck, approves nothing.
+  A short press does nothing.
+- Power or up cancels while a valid app remains. Nothing has to be pressed for
+  the update to stop: without approval the bootloader returns to the app after
+  `SH01B_CONFIRM_TIMEOUT_MS` (2 min).
 - The bootloader holds the approval logic and never writes its own pages, so
   an unapproved update can't remove the check. Approved images are trusted:
   an app has full Flash access and could replace the bootloader. Otherwise,
   installing or replacing the bootloader needs the USB adapter on J1 (ROM UART
   ISP).
-- Guessing needs the power switch. A guess counts only after its code has
-  been shown for 3 s, and each power cycle allows `SH01B_CODE_TRIES` (3)
-  guesses in all, however they are spread over sessions. At 1 in 10,000 each,
-  even odds of a hit need about 2300 power cycles, each one done by someone at
-  the dryer who sees `LoC` on its display. Not covered: if the dryer's power
-  runs through a switch the attacker controls, such as a smart plug in the
-  same Home Assistant, each power cycle takes about 20 s (cold boot, graces,
-  3 × 3 s) and even odds take roughly 13 hours (estimate, not measured).
 - Not covered: an approved image is trusted. If the ESP32 is already
   compromised when someone approves an update, it can supply its own image.
   Only signatures would close that; there is no room reserved for them.
-- The code comes from noise, as the part has no random-number generator: the
-  core clock cycles across ticks of the watchdog counter, which runs on its own
-  ~10 kHz RC oscillator, plus plate-ADC readings when they succeed, folded into
-  a pool during the 2.5 s grace and stirred again at every bus exchange. The
-  grace only checks that a source is alive (the watchdog timing or the ADC
-  varies at all); if neither does, the bootloader shows `Ent`, issues no code
-  and reports FAILED/`SH01B_FAIL_ENTROPY`. With a valid app it then starts the
-  app; in recovery it lets the watchdog reset it and samples again. The
-  session and the codes hash the pool differently; a session still reveals up
-  to 16 bits of pool state, so codes rely on the rest of the pool plus fresh
-  samples. How much entropy this yields was not measured.
 - CRC-32 and CRC-16 detect transfer errors only. They are not security.
 
-## Lockout
+## Kept RAM
 
-The bootloader counts wrong codes in kept RAM at `SH01B_MISSES_ADDR`: the count
-and its complement. It adds each miss before it shows the next code, so an
-ABORT, a timeout, a reset or a new session cannot undo it. Each session offers
-the tries left (`SH01B_CODE_TRIES` minus the count). At `SH01B_CODE_TRIES` the
-update fails with `SH01B_FAIL_CODE` and updates stay locked out. Resets
-(watchdog, app reset, the bootloader starting the app) keep RAM, so the count
-stays; a power cycle clears it. After power-up RAM holds garbage, which reads
-as no misses unless the complement matches. Unplug the dryer for a few
-seconds: how long this RAM keeps its contents without power was not measured.
-
-While locked:
-
-- The app answers `ENTER_UPDATE` with `SH01R_RES_LOCKED` and does not reboot.
-- The bootloader starts a valid app and ignores the mailbox otherwise.
-- With no valid app (recovery) the bootloader shows `LoC`, issues no code and
-  reports FAILED/`SH01B_FAIL_CODE` to the bridge until power-cycled. Heater and
-  fan stay off and the watchdog is fed.
-
-Neither the app's startup (`.data`, `.bss`, stack) nor the bootloader's reaches
-the kept RAM (0x20000FF0–0x20000FFF: misses, then the mailbox): both linker
-scripts end RAM at `SH01B_RAM_KEPT` and assert it. The bootloader refuses an
-image whose initial stack pointer lies above `SH01B_RAM_KEPT` (FAILED/HEADER).
+The app asks for an update through the mailbox at `SH01B_MAILBOX_ADDR`
+(0x20000FF8): `SH01B_MAILBOX_MAGIC` and its complement, then a reset. Resets
+keep RAM; after power-up it holds garbage, which matches neither word.
+0x20000FF0–0x20000FF7 is unused. Neither the app's startup (`.data`, `.bss`,
+stack) nor the bootloader's reaches the kept RAM (0x20000FF0–0x20000FFF): both
+linker scripts end RAM at `SH01B_RAM_KEPT` and assert it. The bootloader
+refuses an image whose initial stack pointer lies above `SH01B_RAM_KEPT`
+(FAILED/HEADER).
 
 ## Memory map
 
@@ -91,21 +58,18 @@ written: the handler spins until the watchdog resets.
 1. Reset enters the bootloader. The heater pin is driven low first. The fan pin
    keeps its reset state (SWD, fan off) until update mode claims it, as in the
    app. The watchdog starts (3.28 s) and is fed in every loop.
-2. If updates are locked out, skip to 3. Else, if the mailbox holds
-   `SH01B_MAILBOX_MAGIC` in word 0 and its complement in word 1, clear it and
-   enter update mode.
+2. If the mailbox holds `SH01B_MAILBOX_MAGIC` in word 0 and its complement in
+   word 1, clear it and enter update mode.
 3. Else, if the app record is committed and the CRC-32 over the app matches,
    start the app (MSP from 0x1800, jump to the reset vector at 0x1804). The
    CRC adds roughly 0.35 s to every boot at 4 MHz (estimate).
-4. Else stay in update mode (recovery). The same code approval applies; under
-   a lockout no code is shown.
+4. Else stay in update mode (recovery). The same approval applies.
 
 Update mode first waits the app's 2.5 s grace before P27/P31 leave SWD for the
-LCD and fan, then shows the code.
+LCD and fan, then shows the prompt.
 
-The display shows the four code digits while waiting, `U` and the percent
-received while receiving, then `donE` or `FAIL`, or `LoC` after the last
-wrong code, or `Ent` when the noise check failed.
+The display shows `UPd?` with M's LED lit while waiting, `U` and the percent
+received while receiving, then `donE` or `FAIL`.
 
 ## Update flow
 
@@ -114,20 +78,19 @@ wrong code, or `Ent` when the noise check failed.
    in a latched fault (FAULT), which the reboot would otherwise clear.
    Otherwise it acks OK, keeps answering until that ack has gone out in a
    status frame, writes the mailbox and resets.
-2. The bootloader picks a random session and a random 4-digit code, shows the
-   code, and polls the bridge every `SH01B_POLL_IDLE_MS`: write a status frame,
-   then read a reply frame.
-3. Home Assistant shows "enter the code on the dryer". The person types it into
-   **Dryer update code**. The bridge replies `CODE` with the code and the
-   image header (length, CRC-32, version).
-4. Wrong code: the miss is counted, tries left drops, a new code is shown.
-   Right code: the bootloader checks the length (1..`SH01B_APP_MAX`; the
-   version is not checked, so downgrades are allowed), erases the app record
-   page first, then the app pages it needs, and switches to RECEIVING.
-   A `CODE` reply is ignored if its code has been on the display for less than
-   3 s, or if it repeats the guess just refused, so the bridge keeps offering
-   one typed code until the status changes. Out of tries: FAILED/CODE and the
-   lockout.
+2. The bootloader picks a session, shows `UPd?`, lights M's LED, and polls the
+   bridge every `SH01B_POLL_IDLE_MS`: write a status frame (WAIT_CONFIRM),
+   then read a reply frame. The bridge answers each status with a `HEADER`
+   reply: the image's length and CRC-32.
+3. Home Assistant shows "hold M on the dryer for 2 seconds (power key
+   cancels)". The person holds M. After `SH01B_HOLD_MS` of one continuous
+   press, begun during this prompt, the bootloader takes the last `HEADER`
+   (without one it keeps waiting), checks the length (1..`SH01B_APP_MAX`;
+   no version is sent, so downgrades are allowed), erases the app record page
+   first, then the app pages it needs, and switches to RECEIVING.
+4. Power or up instead: FAILED/ABORTED and back to the app. With no valid app
+   they are ignored and M still approves. No approval within
+   `SH01B_CONFIRM_TIMEOUT_MS`: FAILED/TIMEOUT.
 5. RECEIVING: each status names `want_offset`. After every status the bridge
    loads a `DATA` reply, which the bootloader reads at its next exchange. If
    the reply already loaded carries `want_offset`, the bootloader is about to
@@ -141,13 +104,12 @@ wrong code, or `Ent` when the noise check failed.
    else FAILED/HEADER, since a foreign image would reset-loop until ISP), write the app record (commit word last),
    report DONE for 1 s, start the app. Mismatch or flash error: FAILED.
 7. FAILED or timeout: if a valid app remains, report FAILED for 1 s and start
-   it; else go back to WAIT_CODE with a new code and the tries left, unless
-   locked out.
+   it; else go back to WAIT_CONFIRM and ask again.
 
 Replies whose `session_echo` differs from the current session are ignored.
-`ABORT` ends update mode (back to the app if valid). So does any panel key
+`ABORT` ends update mode (back to the app if valid). So does power or up
 while a valid app remains, so someone at the dryer can cancel; in recovery,
-and while receiving (the old app is already erased), keys are ignored.
+and while receiving (the old app is already erased), they are ignored.
 
 ## Bridge
 
@@ -157,8 +119,7 @@ and while receiving (the old app is already erased), keys are ignored.
   sensor for the running version). Without the option the update entities
   don't exist. Updating the bridge over Wi-Fi therefore delivers the
   matching dryer firmware.
-- Entities: update **Dryer firmware**; text **Dryer update code**; button
-  **Cancel dryer update**; text sensor **Dryer update** (status). Cancel sends
+- Entities: update **Dryer firmware**; button **Cancel dryer update**; text sensor **Dryer update** (status). Cancel sends
   `ABORT` to the bootloader, or, if it has not shown up yet, to the session
   that does.
 - The update entity only maps `DryerUpdate`, which stays the one state
@@ -166,23 +127,24 @@ and while receiving (the old app is already erased), keys are ignored.
   DONE and the new app's first status). Latest: the bundled image. Installing
   while `DryerUpdate` runs (from the request until DONE or FAILED), with the
   percentage while sending. Install calls the same start as before. Its
-  release summary tells the user to type the code and appends the
+  release summary tells the user to hold M and appends the
   **Dryer update** text.
 - A newer bridge must keep working with older dryer firmware: the normal
   link stays protocol v2 (`protocol/sh01_remote.h`), and the update path
   needs only `ENTER_UPDATE` and the bootloader. A bridge release may bundle
   dryer firmware the dryer doesn't run yet; nothing changes on the dryer
-  until someone installs it and types the code.
+  until someone installs it and holds M at the dryer.
 - The bridge recognises bootloader frames by magic `0xB0` and answers them with
   reply frames; normal status frames (`0xD5`) resume when the app runs.
-- A typed code stays in the reply until a status shows tries left changed or
-  WAIT_CODE ended; then the reply falls back to NONE (or DATA).
-- `SH01R_RES_LOCKED` reads "refused: too many wrong codes, power-cycle the dryer
-  to try again"; FAILED/CODE says the same after "wrong code too many times".
+- While the bootloader waits (WAIT_CONFIRM) the reply is `HEADER`; while it
+  receives, `DATA`; after a cancel, `ABORT`; otherwise `NONE`.
 - If contact is lost while sending and the app comes back reporting the bundled
   version, the bridge reports "done"; any other version keeps "lost contact".
-- Bootloader 1.1 adds the lockout; 1.2 makes it a budget per power cycle.
-  Its status carries `boot_major.boot_minor`.
+- Boot protocol 2 (bootloader 2.0) replaced protocol 1's typed code with the
+  M hold. The two don't mix: a bridge that hears a status frame of another
+  protocol version doesn't answer it and fails the update with "dryer
+  bootloader is another version, reflash it over USB"; the old bootloader
+  times out back to its app. The status carries `boot_major.boot_minor`.
 
 ## First install
 

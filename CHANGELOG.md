@@ -1,0 +1,31 @@
+# Changelog
+
+Each release has two versions. **SmartSovol** (the bridge, the git tag `vX.Y.Z`)
+changes with every release. The **dryer firmware** it carries keeps its own
+version (`SMARTSOVOL_FW_MAJOR`/`MINOR` in `firmware/hc32/src/config.h`) and
+changes only when the dryer's code does. Every heading names both;
+`tools/release/release.py` checks them against the code and turns the newest
+entry into the release notes.
+
+A bridge release always works with older dryer firmware: the normal link stays
+protocol v2, and new dryer firmware is installed only when someone approves it
+at the dryer.
+
+## 0.1.0, dryer firmware 1.1
+
+First release.
+
+- ESP32 bridge on ESPHome 2026.12.2: the dryer in Home Assistant (drying on/off,
+  start profile, target temperature, fan, remaining time, readings), plus a web
+  page and REST API on your own build.
+- Prebuilt image for the ESP32-C3 (and, untested on a dryer, the ESP32-S3) with a
+  browser installer. Home Assistant offers each new release as a **Bridge
+  firmware** update; images are signed with the project's release key.
+- Dryer firmware updates over Wi-Fi: Home Assistant shows **Dryer firmware**
+  when the bridge carries a newer version. Installing it needs the 4-digit code
+  shown on the dryer's display (3 tries per power cycle).
+- Dryer firmware 1.1 with bootloader 1.2, based on Sovol_SH01mod 1.5.1: remote
+  control over I2C, and code-approved updates from the bridge. The first install
+  goes over USB (`sovol_sh01_full.bin`).
+- Klipper/Moonraker component with `DRY_*` macros and a power toggle, updated
+  from Mainsail.

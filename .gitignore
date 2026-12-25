@@ -6,3 +6,4 @@ firmware/stock/*.hex
 # ESPHome
 esphome/test/.pio/
 __pycache__/
+hardware-local/

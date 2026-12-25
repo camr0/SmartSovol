@@ -198,7 +198,7 @@ static void test_happy_path_flashes_the_image() {
     rig.dryerReboots();
     rig.exchanges(2);
     TEST_ASSERT_TRUE(rig.update.present(rig.now));
-    TEST_ASSERT_EQUAL_STRING("hold M on the dryer for 2 seconds (power key cancels)", rig.text());
+    TEST_ASSERT_EQUAL_STRING("hold M on the dryer until flashing starts (power key cancels)", rig.text());
     rig.holdM();
 
     bool sawProgress = false;
@@ -249,7 +249,7 @@ static void test_power_cut_mid_transfer_starts_over() {
     rig.dryerReboots();  // a new session; no valid app now
     rig.exchanges(3);
     // The card, summary and status, offers no cancel: there is no app to go back to.
-    TEST_ASSERT_EQUAL_STRING("hold M on the dryer for 2 seconds", rig.text());
+    TEST_ASSERT_EQUAL_STRING("hold M on the dryer until flashing starts", rig.text());
     TEST_ASSERT_NULL(strstr(kUpdateSummary, "power"));
     rig.holdM();
     for (int i = 0; i < 5000 && rig.inBoot; ++i)

@@ -264,7 +264,7 @@ The dryer needs the SmartSovol bootloader, installed once over USB
    installing, and `Dryer update` (also shown in the update's notes) says
    `waiting for dryer`; the dryer restarts into its bootloader, shows `UPd?`
    and lights the M key. `State` reads `updating`.
-2. `Dryer update` says `hold M on the dryer for 2 seconds (power key cancels)`.
+2. `Dryer update` says `hold M on the dryer until flashing starts (power key cancels)`.
    Hold **M** until the display shows `U` and a percentage. A short press does nothing,
    and the hold must start after `UPd?` appears. Only someone at the dryer can
    approve an update.
@@ -278,8 +278,8 @@ The dryer needs the SmartSovol bootloader, installed once over USB
 |---|---|
 | `idle` | nothing asked since the bridge started |
 | `waiting for dryer` | asked; the dryer is restarting into its bootloader |
-| `hold M on the dryer for 2 seconds (power key cancels)` | the dryer shows `UPd?` |
-| `hold M on the dryer for 2 seconds` | the dryer shows `UPd?` and has no working firmware to cancel back to |
+| `hold M on the dryer until flashing starts (power key cancels)` | the dryer shows `UPd?` |
+| `hold M on the dryer until flashing starts` | the dryer shows `UPd?` and has no working firmware to cancel back to |
 | `flashing NN%` | writing |
 | `done, now 1.1` | installed and verified |
 | `refused: dryer is drying` | stop the cycle first. Also: `dryer offline`, `dryer has a fault`, `dryer firmware can't update`, `another command is pending` |

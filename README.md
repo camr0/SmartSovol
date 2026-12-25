@@ -9,6 +9,8 @@ Planning. See [docs/FINDINGS.md](docs/FINDINGS.md) for prior art and the board p
 
 ## Layout
 
+- `esphome/` — ESP32 network bridge (ESPHome component). See [esphome/README.md](esphome/README.md).
+- `protocol/` — the dryer ↔ ESP32 wire format.
 - `firmware/stock/` — stock Sovol images (from rcambrj/sovol-dryer-firmware). Sovol's code: do not redistribute.
 - `third_party/Sovol_SH01mod/` — open-source (MIT) replacement firmware for the SH01's HC32F005. Our base.
 - `third_party/sh01_flasher/` — pure-Python HC32F005 UART ISP flasher (works without the Windows vendor tool).

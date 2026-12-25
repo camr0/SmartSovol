@@ -2,6 +2,7 @@
 #include <string.h>
 #include <unity.h>
 
+#include "command_log.h"
 #include "dryer_link.h"
 
 void setUp() {}
@@ -221,6 +222,39 @@ static void test_offline_detection() {
     TEST_ASSERT_FALSE(link.online(1001));
 }
 
+// The "Last command" text a client polls: one log, a row per step.
+static void test_last_command_text() {
+    enum Step { Record, Follow };
+    const struct {
+        Step step;
+        uint8_t op;
+        Outcome outcome;
+        uint32_t linkId;
+        const char *expect;
+    } steps[] = {
+        {Follow, SH01R_OP_NOP, Outcome::None, 0, ""},  // nothing attempted yet
+        {Record, SH01R_OP_START, Outcome::Pending, 1, "1 start pending"},
+        {Follow, SH01R_OP_START, Outcome::Ok, 1, "1 start ok"},
+        {Record, SH01R_OP_SET_FAN, Outcome::Pending, 2, "2 set_fan pending"},
+        {Record, SH01R_OP_STOP, Outcome::Busy, 0, "3 stop busy"},
+        {Follow, SH01R_OP_SET_FAN, Outcome::Ok, 2, "3 stop busy"},  // ack of an older attempt
+        {Record, SH01R_OP_SET_REMAINING, Outcome::Pending, 3, "4 set_remaining pending"},
+        {Follow, SH01R_OP_SET_REMAINING, Outcome::Unknown, 3, "4 set_remaining unknown"},
+        {Follow, SH01R_OP_SET_REMAINING, Outcome::BadState, 3, "4 set_remaining bad_state"},  // late ack
+        {Record, SH01R_OP_SET_TEMP, Outcome::BadRange, 0, "5 set_temp bad_range"},
+    };
+    CommandLog log;
+    for (const auto &s : steps) {
+        if (s.step == Record)
+            log.record(s.op, s.outcome, s.linkId);
+        else
+            log.follow({s.linkId, s.op, s.outcome, 0});
+        char text[40];
+        log.format(text, sizeof text);
+        TEST_ASSERT_EQUAL_STRING(s.expect, text);
+    }
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_status_decodes_through_link);
@@ -232,5 +266,6 @@ int main() {
     RUN_TEST(test_late_ack_and_dryer_reboot);
     RUN_TEST(test_offline_detection);
     RUN_TEST(test_start_profile_validation);
+    RUN_TEST(test_last_command_text);
     return UNITY_END();
 }

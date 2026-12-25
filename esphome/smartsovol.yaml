@@ -1,0 +1,66 @@
+# SmartSovol bridge for the Sovol SH01 dryer. See README.md.
+#
+#   cp secrets.example.yaml secrets.yaml   # then edit it
+#   esphome run smartsovol.yaml
+#
+# Other boards (override the substitutions, or edit them here):
+#   ESP32 devkit:    board esp32dev,           sda_pin GPIO21, scl_pin GPIO22
+#   ESP32-S3 devkit: board esp32-s3-devkitc-1, sda_pin GPIO8,  scl_pin GPIO9
+substitutions:
+  board: esp32-c3-devkitm-1 # ESP32-C3 Super Mini
+  sda_pin: GPIO6
+  scl_pin: GPIO7
+
+esphome:
+  name: smartsovol
+  friendly_name: SmartSovol
+  min_version: 2026.12.2
+
+esp32:
+  board: ${board}
+  framework:
+    type: esp-idf
+
+external_components:
+  - source:
+      type: local
+      path: components
+    # Without a checkout of the repo, use this source instead:
+    # source: github://OWNER/SmartSovol@main
+
+smartsovol:
+  sda: ${sda_pin}
+  scl: ${scl_pin}
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+  # The default reboots every 15 min while Home Assistant isn't connected.
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+web_server:
+  version: 3
+  # Serve the page's script from the ESP32, not from esphome.io.
+  local: true
+  ota: false
+  auth:
+    type: basic
+    username: !secret web_username
+    password: !secret web_password
+
+# No network is built in: set Wi-Fi from a phone (the fallback access point) or
+# over USB (improv).
+wifi:
+  ap:
+    ssid: SmartSovol-Setup
+    password: !secret ap_password
+
+captive_portal:
+
+improv_serial:

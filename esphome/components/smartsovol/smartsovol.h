@@ -1,0 +1,111 @@
+// Hub: owns the link to the dryer and publishes its entities. DryerLink is
+// shared by the link task (I2C) and the main loop, under mutex_. Entities are
+// only touched from the main loop.
+#pragma once
+
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/number/number.h"
+#include "esphome/components/select/select.h"
+#include "esphome/components/sensor/sensor.h"
+#include "esphome/components/switch/switch.h"
+#include "esphome/components/text_sensor/text_sensor.h"
+#include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/preferences.h"
+
+#include "command_log.h"
+#include "dryer_bus.h"
+#include "dryer_link.h"
+
+namespace esphome::smartsovol {
+
+class SmartSovol;
+
+// "Drying": on starts the profile, off stops.
+class DryingSwitch : public switch_::Switch, public Parented<SmartSovol> {
+protected:
+    void write_state(bool state) override;
+};
+
+// A setting of the running cycle. Its state comes from the dryer.
+class LiveNumber : public number::Number, public Parented<SmartSovol> {
+public:
+    void set_op(uint8_t op) { op_ = op; }
+
+protected:
+    void control(float value) override;
+    uint8_t op_{SH01R_OP_NOP};
+};
+
+// Part of the start profile. Stored on the ESP32, sends nothing.
+class ProfileNumber : public number::Number {
+public:
+    void restore(float fallback);
+
+protected:
+    void control(float value) override;
+    ESPPreferenceObject pref_;
+};
+
+class ProfileSelect : public select::Select {
+public:
+    void restore(const char *fallback);
+    // Options read "<hours> h".
+    uint16_t minutes() const;
+
+protected:
+    void control(size_t index) override;
+    ESPPreferenceObject pref_;
+};
+
+class SmartSovol : public Component {
+public:
+    void setup() override;
+    void loop() override;
+    void dump_config() override;
+    float get_setup_priority() const override { return setup_priority::HARDWARE; }
+
+    void set_pins(int sda, int scl) {
+        sda_ = sda;
+        scl_ = scl;
+    }
+
+    void set_drying(bool on);
+    void set_live(uint8_t op, float value);
+
+    SUB_SWITCH(drying)
+    SUB_NUMBER(target_temperature)
+    SUB_NUMBER(fan_speed)
+    SUB_NUMBER(remaining_time)
+    SUB_TEXT_SENSOR(state)
+    SUB_TEXT_SENSOR(last_command)
+    SUB_TEXT_SENSOR(dryer_firmware)
+    SUB_SENSOR(chamber_temperature)
+    SUB_SENSOR(humidity)
+    SUB_SENSOR(total_time)
+    SUB_SENSOR(error_code)
+    SUB_SENSOR(plate_ntc)
+    SUB_BINARY_SENSOR(dryer_online)
+    SUB_BINARY_SENSOR(heater)
+    SUB_BINARY_SENSOR(fan_running)
+
+    void set_start_temperature_number(ProfileNumber *number) { start_temperature_ = number; }
+    void set_start_fan_number(ProfileNumber *number) { start_fan_ = number; }
+    void set_start_duration_select(ProfileSelect *select) { start_duration_ = select; }
+
+protected:
+    static void linkTask(void *arg);
+    void send_(uint8_t op, uint8_t temp_c, uint16_t minutes, uint8_t fan_pct);
+
+    ProfileNumber *start_temperature_{nullptr};
+    ProfileNumber *start_fan_{nullptr};
+    ProfileSelect *start_duration_{nullptr};
+    int sda_{-1};
+    int scl_{-1};
+    DryerBus bus_;  // link task only
+    Mutex mutex_;
+    DryerLink link_;  // under mutex_
+    CommandLog log_;  // main loop only
+};
+
+}  // namespace esphome::smartsovol

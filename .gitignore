@@ -4,6 +4,5 @@
 firmware/stock/*.hex
 
 # ESPHome
-esphome/secrets.yaml
-.esphome/
 esphome/test/.pio/
+__pycache__/

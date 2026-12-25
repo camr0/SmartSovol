@@ -208,7 +208,9 @@ jobs:
   github-release:
     name: GitHub release
     needs: [version, assemble]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    # !cancelled(): one bridge job is always skipped, and a skipped job
+    # upstream skips every job after it that doesn't say otherwise.
+    if: ${{ !cancelled() && needs.assemble.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -235,7 +237,7 @@ jobs:
   pages:
     name: Deploy GitHub Pages
     needs: assemble
-    if: needs.assemble.outputs.pages == 'true'
+    if: ${{ !cancelled() && needs.assemble.result == 'success' && needs.assemble.outputs.pages == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

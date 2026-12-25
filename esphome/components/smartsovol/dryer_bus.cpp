@@ -21,11 +21,10 @@
 //    and drain the FIFO twice with a stale count, corrupting the frame. A
 //    status frame (26 bytes) fits the 32-byte FIFO, so we raise the watermark
 //    above it.
-//  * Same file, i2c_slave_write(): bytes go straight into the hardware TX FIFO,
-//    so data written before a read goes out with no CPU involvement. On C3/S3 it
-//    appends to what is there, so we reset the FIFO before every write. Only if
-//    the data doesn't fit does it use the ring buffer, and a command (10 bytes)
-//    always fits an empty FIFO.
+//  * Same file, i2c_slave_write(): not used. A reset followed by that call can't
+//    be made one step (it takes a mutex), so preload() resets and fills the TX
+//    FIFO itself through hal/i2c_ll.h. The driver's TX ring buffer then stays
+//    empty and its TX interrupt, which only that call enables, stays off.
 //
 // The HC32 reads the command immediately after writing its status, too soon to
 // prepare anything in between. So the frame is (re)loaded well after each
@@ -102,9 +101,16 @@ bool DryerBus::begin(int sda, int scl) {
 bool DryerBus::receive(RxFrame &frame, TickType_t wait) { return xQueueReceive(queue_, &frame, wait) == pdTRUE; }
 
 bool DryerBus::preload(const uint8_t (&command)[SH01R_CMD_LEN]) {
-    i2c_ll_txfifo_rst(hw());
-    uint32_t written = 0;
-    return i2c_slave_write(dev_, command, sizeof command, &written, 10) == ESP_OK;
+    // The critical section keeps this task from being preempted between the check
+    // and the last byte. It can't hold off the master: linkTask's timing does.
+    portENTER_CRITICAL(&txMux_);
+    const bool idle = !i2c_ll_is_bus_busy(hw());
+    if (idle) {
+        i2c_ll_txfifo_rst(hw());
+        i2c_ll_write_txfifo(hw(), command, sizeof command);
+    }
+    portEXIT_CRITICAL(&txMux_);
+    return idle;
 }
 
 bool DryerBus::txEmpty() const {
@@ -112,7 +118,5 @@ bool DryerBus::txEmpty() const {
     i2c_ll_get_txfifo_len(hw(), &space);
     return space == I2C_LL_GET(FIFO_LEN);
 }
-
-bool DryerBus::busy() const { return i2c_ll_is_bus_busy(hw()); }
 
 }  // namespace esphome::smartsovol

@@ -14,6 +14,9 @@ namespace esphome::smartsovol {
 static const char *const TAG = "smartsovol";
 
 static constexpr uint32_t SETTLE_MS = 20;  // after a status frame: the read is over
+// Online, the next exchange is at least SH01R_POLL_MS after the last one (backoff
+// only delays it), so stop loading this long before it could start.
+static constexpr uint32_t GUARD_MS = 200;
 static constexpr TickType_t TASK_PERIOD = pdMS_TO_TICKS(10);
 
 // Publish only on change: these are called every loop.
@@ -95,15 +98,21 @@ void SmartSovol::linkTask(void *arg) {
             reload = true;
         }
         uint8_t frame[SH01R_CMD_LEN];
+        bool online;
         {
             LockGuard lock(self->mutex_);
-            self->link_.tick(millis());
+            const uint32_t now = millis();
+            self->link_.tick(now);
+            online = self->link_.online(now);
             self->link_.commandFrame(frame);
         }
         if (!reload && !self->bus_.txEmpty() && memcmp(frame, loaded, sizeof frame) == 0)
             continue;
-        // Don't touch the FIFO while a transfer may be using it.
-        if (millis() - self->bus_.lastRxMs() < SETTLE_MS || self->bus_.busy())
+        // Don't touch the FIFO while a transfer may be using it. Offline there is
+        // no schedule to go by.
+        const uint32_t last_rx = self->bus_.lastRxMs();  // read before the clock
+        const uint32_t since_rx = millis() - last_rx;
+        if (since_rx < SETTLE_MS || (online && since_rx > SH01R_POLL_MS - GUARD_MS))
             continue;
         if (self->bus_.preload(frame)) {
             reload = false;

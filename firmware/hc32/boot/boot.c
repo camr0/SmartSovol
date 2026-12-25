@@ -183,6 +183,9 @@ boot_next_t boot_step(boot_t *b, uint32_t now) {
     case SH01B_STATE_RECEIVING:
         if (expired(now, b->deadline))
             finish(b, now, SH01B_FAIL_TIMEOUT);
+        /* Someone at the dryer cancels; in recovery there is nothing to go back to. */
+        else if ((b->status.flags & SH01B_FLAG_APP_VALID) && boot_port_key())
+            finish(b, now, SH01B_FAIL_ABORTED);
         else if (!got)
             break;
         else if (r.type == SH01B_REPLY_ABORT)

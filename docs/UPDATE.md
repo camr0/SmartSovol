@@ -125,7 +125,9 @@ wrong code.
    locked out.
 
 Replies whose `session_echo` differs from the current session are ignored.
-`ABORT` ends update mode (back to the app if valid).
+`ABORT` ends update mode (back to the app if valid). So does any panel key
+while a valid app remains, so someone at the dryer can cancel; in recovery,
+and while receiving (the old app is already erased), keys are ignored.
 
 ## Bridge
 

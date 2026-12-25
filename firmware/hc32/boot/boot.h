@@ -49,6 +49,8 @@ void boot_port_show_result(sh01b_fail_t fail);
 /* Wrong codes since power-up, kept in RAM through resets (SH01B_MISSES_ADDR). */
 uint32_t boot_port_misses(void);
 void boot_port_set_misses(uint32_t misses);
+/* Any panel key is pressed. */
+bool boot_port_key(void);
 /* Called during long Flash loops (watchdog). */
 void boot_port_busy(void);
 #endif

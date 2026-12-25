@@ -28,6 +28,7 @@ void boot_port_show_progress(uint8_t p) { (void)p; }
 void boot_port_show_result(sh01b_fail_t f) { (void)f; }
 uint32_t boot_port_misses(void) { return 0u; }
 void boot_port_set_misses(uint32_t n) { (void)n, refuse("count a miss"); }
+bool boot_port_key(void) { return false; }
 void boot_port_busy(void) {}
 
 static bool vectors_ok(uint32_t base, uint32_t end) {

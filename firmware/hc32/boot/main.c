@@ -69,6 +69,7 @@ bool boot_port_exchange(const uint8_t status[SH01B_STATUS_LEN], uint8_t reply[SH
     return ok;
 }
 
+bool boot_port_key(void) { return hal_key(0u) || hal_key(1u) || hal_key(2u); }
 void boot_port_show_code(const uint8_t code[SH01B_CODE_LEN]) { lcd_digits(code); }
 void boot_port_show_progress(uint8_t percent) { lcd_letter_percent('U', percent); }
 void boot_port_show_result(sh01b_fail_t fail) {

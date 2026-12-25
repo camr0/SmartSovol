@@ -12,6 +12,7 @@ The I²C master half of [PROTOCOL.md](PROTOCOL.md). The wire layout is
 | `SET_TEMP` | as `START` | `DRYING` |
 | `SET_FAN` | as `START` | `DRYING` |
 | `SET_REMAINING` | any whole minute, 1–5760 | `DRYING` |
+| `ENTER_UPDATE` | none | any state except `DRYING`, including `FAULT` |
 
 Nothing is rounded. Fields an op does not use are ignored.
 
@@ -26,7 +27,7 @@ Results:
 | `BAD_OP` | unknown op |
 | `BAD_RANGE` | unsupported value (checked before state) |
 | `FAULT` | latched fault, storage error, or a live safety condition (no valid chamber sensor, NTC invalid, chamber ≥ 73 °C or ≤ −10 °C) |
-| `BAD_STATE` | `SET_*` while not drying |
+| `BAD_STATE` | `SET_*` while not drying; `ENTER_UPDATE` while drying |
 | `OK` | done; also `STOP` when already off, and `SET_TEMP`/`SET_FAN` to the current value |
 
 ### Behaviour worth knowing
@@ -44,6 +45,11 @@ Results:
   edits add no Flash wear. A power cut before that checkpoint resumes the
   previously saved values, which can mean the earlier temperature or a longer
   remaining time. Both were valid settings, and resume runs the same safety checks.
+- `ENTER_UPDATE` answers `OK`, and the next status frame carrying that `OK`
+  is the last: once it is written, heater and fan go off, the mailbox is set
+  and the dryer resets into the bootloader ([UPDATE.md](UPDATE.md)). If a
+  cycle was started at the panel in between, the reboot is dropped. A latched
+  fault does not block it: heating is already off.
 - A command runs only if it echoes this boot's `boot_id` (see
   [PROTOCOL.md](PROTOCOL.md)).
 - `boot_id` mixes eight plate-ADC reads, the SysTick counter phase and the
@@ -78,8 +84,8 @@ Results:
   cycle restored after power loss runs; any start or edit clears it.
 - `profile` is always `0xFF`: the controller does not record which preset
   started a cycle.
-- `fw_major.fw_minor` = 1.0. The version string in Flash is
-  `1.5.1 SmartSovol 1.0`; `FW_VERSION` is unchanged.
+- `fw_major.fw_minor` = 1.1. The version string in Flash is
+  `1.5.1 SmartSovol 1.1`; `FW_VERSION` is unchanged.
 
 ## Scheduling
 
@@ -119,13 +125,19 @@ due during an exchange is late by at most that exchange.
 |---|---|---|---|
 | upstream 1.5.1 | 13420 | 4 | 248 |
 | with remote link | 15020 | 4 | 268 |
+| 1.1, started by the bootloader | 15200 | 4 | 264 |
+| bootloader 1.0 | 5472 | 4 | 60 |
 
-+1600 bytes Flash (image ends near 0x3AB0, limit 0x7000) and +20 bytes static
-RAM. An exchange adds about 100 bytes of stack buffers. No heap.
+The app runs from 0x1800 and ends near 0x5360 (limit 0x6E00, the app record).
+The bootloader is limited to 6144 bytes by its linker script. The remote link
+added +1600 bytes Flash and +20 bytes static RAM. An exchange adds about 100 bytes of stack buffers. No heap.
 
 ## Build and test
 
-`/usr/bin/make` and `/usr/bin/make test` (native `cc`). The Windows scripts
+`/usr/bin/make` builds `build/sovol_sh01_app.bin` (linked at 0x1800, what the
+bridge embeds), `build/sovol_sh01_boot.bin` and `build/sovol_sh01_full.bin`
+(the ISP image, see [UPDATE.md](UPDATE.md#first-install)); `/usr/bin/make
+test` runs the host tests (native `cc`), including the bootloader's. The Windows scripts
 `tools/build.ps1` and `tools/test.ps1` were **not** updated: they list sources
 explicitly and will not link this tree.
 

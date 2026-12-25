@@ -17,6 +17,12 @@ Wire format and constants: `protocol/sh01_boot.h`.
 - The bootloader holds the approval logic and never writes its own pages, so no
   update and no app can remove the check. Installing or replacing the
   bootloader needs the USB adapter on J1 (ROM UART ISP).
+- Guessing is slow, not impossible. A guess counts only after its code has been
+  shown for 3 s, but a compromised bridge can send `ENTER_UPDATE` again after
+  each `SH01B_CODE_TRIES` misses. One round of three guesses takes about 19 s
+  (app boot and grace, bootloader grace, 3 × 3 s, report), so even odds of a
+  hit need about 2300 rounds, roughly 12 hours, with a fresh code on the
+  display every few seconds and no round while drying (estimate, not measured).
 - Not covered: an approved image is trusted. If the ESP32 is already
   compromised when someone approves an update, it can supply its own image.
   Only signatures would close that; there is no room reserved for them.
@@ -37,11 +43,21 @@ HC32F005 headers declare no VTOR, so the design does not rely on one).
 
 ## Boot
 
-1. Reset enters the bootloader. Heater and fan outputs are driven off first.
-2. If the mailbox holds `SH01B_MAILBOX_MAGIC`, clear it and enter update mode.
+1. Reset enters the bootloader. The heater pin is driven low first. The fan pin
+   keeps its reset state (SWD, fan off) until update mode claims it, as in the
+   app. The watchdog starts (3.28 s) and is fed in every loop.
+2. If the mailbox holds `SH01B_MAILBOX_MAGIC` in word 0 and its complement in
+   word 1, clear it and enter update mode.
 3. Else, if the app record is committed and the CRC-32 over the app matches,
-   start the app (MSP from 0x1800, jump to the reset vector at 0x1804).
+   start the app (MSP from 0x1800, jump to the reset vector at 0x1804). The
+   CRC adds roughly 0.35 s to every boot at 4 MHz (estimate).
 4. Else stay in update mode (recovery). The same code approval applies.
+
+Update mode first waits the app's 2.5 s grace before P27/P31 leave SWD for the
+LCD and fan, then shows the code.
+
+The display shows the four code digits while waiting, `U` and the percent
+received while receiving, then `donE` or `FAIL`.
 
 ## Update flow
 
@@ -58,15 +74,20 @@ HC32F005 headers declare no VTOR, so the design does not rely on one).
 4. Wrong code: tries left drops, a new code is shown. Right code: the
    bootloader checks the header (length 1..`SH01B_APP_MAX`), erases the app
    record page first, then the app pages it needs, and switches to RECEIVING.
+   A `CODE` reply is ignored if its code has been on the display for less than
+   3 s, or if it repeats the guess just refused, so the bridge may keep
+   offering one typed code until the status changes.
 5. RECEIVING: each status names `want_offset`. After every status the bridge
    loads a `DATA` reply for that offset; the bootloader writes a chunk only if
    its offset is the one it wants, and re-asks otherwise. The display shows
    progress.
 6. After the last chunk the bootloader computes the CRC-32 over the written
-   flash. Match: write the app record (commit word last), report DONE for a few
-   exchanges, start the app. Mismatch or flash error: FAILED.
-7. FAILED or timeout: if a valid app remains, report FAILED for a few
-   exchanges and start it; else go back to WAIT_CODE with a new code.
+   flash. Match: check that it is a SmartSovol app (info magic at +0xC0, initial
+   SP in RAM, reset vector inside the image; else FAILED/HEADER, since a foreign
+   image would reset-loop until ISP), write the app record (commit word last),
+   report DONE for 1 s, start the app. Mismatch or flash error: FAILED.
+7. FAILED or timeout: if a valid app remains, report FAILED for 1 s and start
+   it; else go back to WAIT_CODE with a new code and all tries.
 
 Replies whose `session_echo` differs from the current session are ignored.
 `ABORT` ends update mode (back to the app if valid).
@@ -84,5 +105,21 @@ Replies whose `session_echo` differs from the current session are ignored.
 ## First install
 
 The bootloader goes on once over the USB adapter, together with the app and a
-matching app record: `make full` builds `build/sovol_sh01_full.bin`, and
-`tools/isp/flash_bin.py` writes it. That chip erase also clears the journal.
+matching app record. That chip erase also clears the journal (saved settings
+and any cycle to resume).
+
+    cd firmware/hc32
+    PATH=$(echo ~/.local/toolchains/*/bin):$PATH /usr/bin/make full
+    cd ../../tools/isp
+    .venv/bin/python flash_bin.py /dev/cu.usbserial-XXXX ../../firmware/hc32/build/sovol_sh01_full.bin
+
+`make full` joins `sovol_sh01_boot.bin`, 0xFF padding, `sovol_sh01_app.bin` and
+a committed record at 0x6E00 (`tools/make_full_image.py`), then runs the
+bootloader's own record check on the result (`tests/check_full.c`) and fails
+if it would not start the app. Take a backup first (`tools/isp/README.md`).
+`flash_bin.py` refuses the bare app image: linked at 0x1800, it cannot run
+from 0.
+
+After that, the dryer updates from Home Assistant. Flashing only
+`sovol_sh01_boot.bin` also works: the dryer then waits in recovery mode for an
+update from the bridge.

@@ -14,14 +14,28 @@ extern const vector_t vector_table[];
 _Static_assert(SH01B_APP_BASE % 256u == 0u && SH01B_APP_BASE >> 8 < 256u,
                "forward() builds SH01B_APP_BASE from one byte");
 
-/* Jump to entry IPSR (the exception number) of the app's table. r0 and r1 are
- * already stacked by the exception entry; lr still holds EXC_RETURN. */
+/* An exception taken in bootloader code (stacked PC below SH01B_APP_BASE)
+ * waits for the watchdog: the app's handlers may be erased or half written.
+ * Otherwise jump to entry IPSR (the exception number) of the app's table.
+ * r0 and r1 are already stacked by the exception entry; lr still holds
+ * EXC_RETURN, whose bit 2 says which stack the frame is on. */
 __attribute__((naked)) static void forward(void) {
     __asm volatile(".syntax unified\n\t"
-                   "mrs r0, ipsr\n\t"
-                   "lsls r0, r0, #2\n\t"
+                   "movs r0, #4\n\t"
+                   "mov r1, lr\n\t"
+                   "tst r0, r1\n\t"
+                   "mrs r0, msp\n\t"
+                   "beq 1f\n\t"
+                   "mrs r0, psp\n"
+                   "1:\n\t"
+                   "ldr r0, [r0, #24]\n\t" /* stacked PC */
                    "movs r1, %0\n\t"
                    "lsls r1, r1, #8\n\t"
+                   "cmp r0, r1\n"
+                   "2:\n\t"
+                   "blo 2b\n\t"
+                   "mrs r0, ipsr\n\t"
+                   "lsls r0, r0, #2\n\t"
                    "ldr r0, [r1, r0]\n\t"
                    "bx r0\n\t" ::"i"(SH01B_APP_BASE >> 8));
 }

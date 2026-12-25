@@ -68,7 +68,10 @@ image whose initial stack pointer lies above `SH01B_RAM_KEPT` (FAILED/HEADER).
 
 The bootloader uses no interrupts. Its vector table forwards every exception
 except the initial SP and reset to the application's table at 0x1800 (the
-HC32F005 headers declare no VTOR, so the design does not rely on one).
+HC32F005 headers declare no VTOR, so the design does not rely on one). An
+exception taken in bootloader code (stacked PC below 0x1800), such as a fault
+during an update, is not forwarded, since the app may be erased or half
+written: the handler spins until the watchdog resets.
 
 ## Boot
 

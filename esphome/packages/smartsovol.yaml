@@ -1,0 +1,38 @@
+# The bridge, shared by smartsovol.yaml (you build it), smartsovol-release.yaml
+# (the prebuilt image) and smartsovol-adopt.yaml (a prebuilt one you take over).
+# Not a config on its own: the including file sets board, sda_pin and scl_pin,
+# and adds external_components, the dryer firmware, security and OTA.
+substitutions:
+  # The release this tree becomes: the git tag v<this>. Also named in
+  # CHANGELOG.md; tools/release/check_version.py checks both.
+  smartsovol_version: "0.1.0"
+
+esphome:
+  name: smartsovol
+  friendly_name: SmartSovol
+  min_version: 2026.12.2
+
+esp32:
+  board: ${board}
+  framework:
+    type: esp-idf
+
+smartsovol:
+  sda: ${sda_pin}
+  scl: ${scl_pin}
+
+logger:
+
+api:
+  # The default reboots every 15 min while Home Assistant isn't connected.
+  reboot_timeout: 0s
+
+# No network is built in: set Wi-Fi from a phone (the fallback access point) or
+# over USB (improv).
+wifi:
+  ap:
+    ssid: SmartSovol-Setup
+
+captive_portal:
+
+improv_serial:

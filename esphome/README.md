@@ -2,7 +2,7 @@
 
 Puts a Sovol SH01 dryer (running the SmartSovol HC32 firmware) on the network
 with an ESP32 and [ESPHome](https://esphome.io/): Home Assistant through the
-native API, a web page, a REST API, and updates over Wi-Fi. The link to the dryer
+native API, a web page and a REST API (your own build), and updates over Wi-Fi. The link to the dryer
 is described in [../docs/PROTOCOL.md](../docs/PROTOCOL.md).
 
 **Status: builds, host tests pass, and the web and REST side has run in QEMU.
@@ -39,7 +39,32 @@ The classic ESP32 (`esp32dev`) is not supported: its I2C slave can't stretch the
 clock, which the bridge needs to hand the dryer a fresh command on each read.
 On other pins, avoid strapping pins (C3: 2, 8, 9; S3: 0, 3, 45, 46).
 
-## Set up and flash
+## Install
+
+There are two ways to put SmartSovol on the ESP32:
+
+- **Prebuilt image**, from the web installer at
+  <https://camr0.github.io/SmartSovol/> (Chrome or Edge on a computer, board on
+  USB). It installs the latest release, asks for your Wi-Fi, and from then on
+  Home Assistant offers each new release as an update. Built from
+  `smartsovol-release.yaml`. It has no web page or REST API, so it doesn't work
+  with Klipper; see [Prebuilt image](#prebuilt-image) for why.
+- **Your own build** from `smartsovol.yaml`, with your own secrets. It has
+  everything, including the web page and REST API, and you update it yourself.
+
+The three configs share `packages/smartsovol.yaml`, so they differ only in
+security, updates and where the component comes from:
+
+| File | Used by | Updates |
+|---|---|---|
+| `smartsovol.yaml` | you, with a checkout | you build and install them |
+| `smartsovol-release.yaml` | the release workflow only | Home Assistant offers each GitHub release |
+| `smartsovol-adopt.yaml` | the ESPHome dashboard's *Take control* of a prebuilt bridge | you move its git tag |
+
+Never install the prebuilt image over your own build: it would then update
+itself from GitHub with generic settings and drop yours.
+
+### Your own build
 
 You need ESPHome 2026.12.2 or newer (`pip install esphome`, or the ESPHome add-on).
 
@@ -63,12 +88,11 @@ For another board, edit the `substitutions` in `smartsovol.yaml`, or pass them:
 esphome -s board esp32-s3-devkitc-1 -s sda_pin GPIO8 -s scl_pin GPIO9 run smartsovol.yaml
 ```
 
-Without a checkout (for example in the ESPHome add-on), copy `smartsovol.yaml`,
-replace the `local` source with the `github://` one shown in it, and add the
-secrets. The source clones the whole repository; the component needs
-`protocol/sh01_remote.h` from it. Point `dryer_firmware_file` at the
-`sovol_sh01_app.bin` of the release you build from (its download URL, or a
-copy next to your YAML), or delete those lines.
+Without a checkout (for example in the ESPHome add-on), start from a config
+that includes `smartsovol-adopt.yaml` from a release tag, as *Take control*
+does (below), and add `web_server` with a login if you want the web page and
+REST API (copy that block from `smartsovol.yaml`). The component source clones
+the whole repository; the component needs `protocol/sh01_remote.h` from it.
 
 The component takes the two pins and, optionally, the dryer firmware to offer
 (a path relative to the YAML file, or an `https://` URL, downloaded at build
@@ -86,22 +110,83 @@ file is missing, larger than 22016 bytes, or isn't a SmartSovol application
 (no `SSFW` info at offset 0xC0). It uses I2C controller 0 as a slave, so it can't
 be combined with ESPHome's `i2c:`.
 
+### Take control of a prebuilt bridge
+
+The ESPHome dashboard lists a prebuilt bridge as discovered. *Take control*
+writes a config that includes `smartsovol-adopt.yaml` from the release tag,
+with a new API key and your Wi-Fi secrets. Add `ap_password` to the
+dashboard's secrets, then install over USB once: the prebuilt image accepts
+only updates signed with the release key. After that the dashboard updates it
+over Wi-Fi, and it no longer takes updates from GitHub; to move to a newer
+release, change the tag in the `packages:` line. Home Assistant then asks for
+the new key; it is in the config the dashboard wrote.
+
+### Prebuilt image
+
+One image goes to everyone, so it can't contain a password of yours. ESPHome
+can't change the web page's login or the OTA password at runtime, but it can
+take the API key at runtime. So:
+
+- **Home Assistant API: encrypted, with a key Home Assistant sets.** The image
+  has no key. When you add the bridge, Home Assistant generates a random key
+  and stores it on the device, sent inside an encrypted session, so someone
+  listening on the network can't read it. Until then anyone on your network
+  who connects first could control the dryer or set their own key, so add it
+  promptly: the bridge accepts a device without a key only for 30 minutes
+  after each power-up, then refuses connections until it is power-cycled
+  (unplug the dryer for a few seconds). To move it to another Home Assistant,
+  delete it from the old one first, or erase it over USB.
+- **Updates: signed, from GitHub only.** The bridge checks
+  `https://camr0.github.io/SmartSovol/manifest.json` every 6 hours over TLS and
+  installs a release only when you press **Install** in Home Assistant. The
+  image's MD5 is checked, and ESP-IDF refuses any image not signed with the
+  project's RSA-3072 release key, whichever way it arrives. There is no OTA
+  port to upload firmware over Wi-Fi. Anyone who holds the release key (a
+  GitHub Actions secret of this repository) can sign images.
+- **No web page and no REST API.** ESPHome compiles the web login into the
+  firmware, so a public image would give every bridge the same password, or
+  none. Without them Klipper/Moonraker can't reach the bridge: use your own build
+  for that.
+- **The setup network `SmartSovol-Setup` is open.** Its page sets Wi-Fi only
+  (an uploaded image still needs the signature). It comes up only when the
+  saved network can't be reached. Anyone in range then can point the bridge at
+  another network, which takes it offline; they can't control it without the
+  API key.
+- Wi-Fi credentials and the API key are stored unencrypted on the ESP32, and
+  anyone with the board on USB can replace its firmware.
+
+[`provisioning:`](https://esphome.io/components/provisioning/), `api:
+encryption:` without a key, and `signed_ota_verification:` are ESPHome
+2026.12 features; Home Assistant sets the key from its ESPHome integration.
+
 ## Wi-Fi
 
-No network is built into the firmware. Use either:
+No network is built into the firmware. Use one of:
 
-- **Phone:** join the Wi-Fi network `SmartSovol-Setup` (password: `ap_password`),
-  and pick your network on the page that opens (or browse to `192.168.4.1`).
+- **Web installer:** it asks for your Wi-Fi right after installing.
+- **Phone:** join the Wi-Fi network `SmartSovol-Setup` (password: `ap_password`
+  on your own build; none on the prebuilt image), and pick your network on the
+  page that opens (or browse to `192.168.4.1`).
 - **USB:** with the board plugged into your computer, use
   [improv-wifi.com](https://www.improv-wifi.com/) in Chrome or Edge.
 
 The setup network also appears whenever the saved network can't be reached. The
 board restarts after 15 minutes without Wi-Fi; that doesn't affect the dryer.
+On the prebuilt image, if Home Assistant hasn't added the bridge within 30
+minutes of power-up, Wi-Fi setup also stops until the next power-up.
 
 ## Home Assistant
 
-Home Assistant discovers `smartsovol` under *Settings → Devices & services*. Add
-it and enter `api_encryption_key`. No MQTT broker is needed.
+Home Assistant discovers `smartsovol` (prebuilt: `smartsovol-` and six hex
+digits) under *Settings → Devices & services*. Add it; your own build asks for
+`api_encryption_key`, the prebuilt one gets its key from Home Assistant. No MQTT
+broker is needed.
+
+The prebuilt image adds a **Bridge firmware** update: installed = this image's
+release, latest = the newest GitHub release. Install it, and the bridge
+downloads and installs the new release, then restarts; the dryer keeps running
+meanwhile. The new release may bring new dryer firmware, which shows up as the
+**Dryer firmware** update (see [Dryer firmware updates](#dryer-firmware-updates)).
 
 ## Entities
 
@@ -213,7 +298,7 @@ code if one is shown, or it continues sending the image.
 
 ## REST API
 
-Every request needs HTTP basic auth (`web_username`, `web_password`). Entities are
+Your own build only. Every request needs HTTP basic auth (`web_username`, `web_password`). Entities are
 addressed by **name**, case-sensitive, with spaces as `%20`.
 
 | Read (GET) |
@@ -282,6 +367,8 @@ curl -u $A $H/text_sensor/Last%20command
   when unknown; numbers report `value` as a string (`"55"`).
 
 ## Security
+
+This is about your own build; the prebuilt image is under [Prebuilt image](#prebuilt-image).
 
 - Anyone with the web password, the API key or the OTA password can start the
   heater or replace the bridge firmware. The dryer's own safety cutoffs still apply.

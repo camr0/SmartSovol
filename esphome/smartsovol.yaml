@@ -1,4 +1,5 @@
-# SmartSovol bridge for the Sovol SH01 dryer. See README.md.
+# SmartSovol bridge for the Sovol SH01 dryer, built by you with your own
+# secrets. See README.md.
 #
 #   cp secrets.example.yaml secrets.yaml   # then edit it
 #   esphome run smartsovol.yaml
@@ -13,35 +14,22 @@ substitutions:
   # Build it first: make -C ../firmware/hc32 app
   dryer_firmware_file: ../firmware/hc32/build/sovol_sh01_app.bin
 
-esphome:
-  name: smartsovol
-  friendly_name: SmartSovol
-  min_version: 2026.12.2
-
-esp32:
-  board: ${board}
-  framework:
-    type: esp-idf
+packages:
+  smartsovol: !include packages/smartsovol.yaml
 
 external_components:
   - source:
       type: local
       path: components
     # Without a checkout of the repo, use this source instead:
-    # source: github://OWNER/SmartSovol@main
+    # source: github://camr0/SmartSovol@main
 
 smartsovol:
-  sda: ${sda_pin}
-  scl: ${scl_pin}
   dryer_firmware_file: ${dryer_firmware_file}
-
-logger:
 
 api:
   encryption:
     key: !secret api_encryption_key
-  # The default reboots every 15 min while Home Assistant isn't connected.
-  reboot_timeout: 0s
 
 ota:
   - platform: esphome
@@ -57,13 +45,6 @@ web_server:
     username: !secret web_username
     password: !secret web_password
 
-# No network is built in: set Wi-Fi from a phone (the fallback access point) or
-# over USB (improv).
 wifi:
   ap:
-    ssid: SmartSovol-Setup
     password: !secret ap_password
-
-captive_portal:
-
-improv_serial:

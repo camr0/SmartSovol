@@ -53,9 +53,9 @@ size: $(APP).elf
 
 # Host tests: each suite is tests/test_<name>.c plus the sources it exercises.
 HOSTCC     ?= cc
-HOSTCFLAGS := -std=c11 -O1 -g -Wall -Wextra -Werror -Isrc -I../../protocol
+HOSTCFLAGS := -std=c11 -O1 -g -Wall -Wextra -Werror -Isrc -Iboot -I../../protocol
 TESTS := actuators controller sensor dual_sensor sensor_timing bus lcd storage resume \
-         remote remote_link
+         remote remote_link boot
 SRC_actuators     := actuators
 SRC_controller    := controller profiles
 SRC_sensor        := sensor
@@ -67,11 +67,12 @@ SRC_storage       := storage
 SRC_resume        := controller storage profiles
 SRC_remote        := remote controller storage profiles
 SRC_remote_link   := remote sensor
+SRC_boot          := ../boot/boot
 
 test: $(TESTS:%=run-%)
 
 define host_test
-$(BUILD)/host-tests/test_$(1): tests/test_$(1).c $(SRC_$(1):%=src/%.c) $$(wildcard src/*.h) $$(wildcard ../../protocol/*.h)
+$(BUILD)/host-tests/test_$(1): tests/test_$(1).c $(SRC_$(1):%=src/%.c) $$(wildcard src/*.h boot/*.h ../../protocol/*.h)
 	@mkdir -p $$(dir $$@)
 	$$(HOSTCC) $$(HOSTCFLAGS) $$(filter %.c,$$^) -o $$@
 run-$(1): $(BUILD)/host-tests/test_$(1)

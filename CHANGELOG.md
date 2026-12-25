@@ -22,10 +22,10 @@ First release.
   browser installer. Home Assistant offers each new release as a **Bridge
   firmware** update; images are signed with the project's release key.
 - Dryer firmware updates over Wi-Fi: Home Assistant shows **Dryer firmware**
-  when the bridge carries a newer version. Installing it needs the 4-digit code
-  shown on the dryer's display (3 tries per power cycle).
-- Dryer firmware 1.1 with bootloader 1.2, based on Sovol_SH01mod 1.5.1: remote
-  control over I2C, and code-approved updates from the bridge. The first install
+  when the bridge carries a newer version. Installing it needs someone at the
+  dryer to hold its M key for 2 seconds.
+- Dryer firmware 1.1 with bootloader 2.0, based on Sovol_SH01mod 1.5.1: remote
+  control over I2C, and updates from the bridge approved at the dryer. The first install
   goes over USB (`sovol_sh01_full.bin`).
 - Klipper/Moonraker component with `DRY_*` macros and a power toggle, updated
   from Mainsail.

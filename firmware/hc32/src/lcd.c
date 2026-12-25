@@ -144,6 +144,7 @@ static uint8_t letter(char c) {
     case 'S': return 0x6Du;
     case 'T': case 't': return 0x78u;
     case 'U': return 0x3Eu;
+    case '?': return 0x53u;
     default: return 0u;
     }
 }

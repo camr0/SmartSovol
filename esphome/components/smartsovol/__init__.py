@@ -18,7 +18,6 @@ from esphome.components import (
     select,
     sensor,
     switch,
-    text,
     text_sensor,
     update,
 )
@@ -50,7 +49,6 @@ AUTO_LOAD = [
     "select",
     "sensor",
     "switch",
-    "text",
     "text_sensor",
     "update",
 ]
@@ -78,7 +76,6 @@ ProfileNumber = ns.class_("ProfileNumber", number.Number)
 ProfileSelect = ns.class_("ProfileSelect", select.Select)
 CancelUpdateButton = ns.class_("CancelUpdateButton", button.Button)
 DryerFirmwareUpdate = ns.class_("DryerFirmwareUpdate", update.UpdateEntity)
-UpdateCodeText = ns.class_("UpdateCodeText", text.Text)
 op = cg.global_ns.enum("sh01r_op_t")
 
 # The start profiles the dryer supports (docs/REMOTE_HC32.md).
@@ -224,11 +221,6 @@ def _schema():
         "Cancel dryer update",
         button.button_schema(CancelUpdateButton, icon="mdi:update", entity_category=ENTITY_CATEGORY_CONFIG),
     )
-    schema |= _entity(
-        "dryer_update_code",
-        "Dryer update code",
-        text.text_schema(UpdateCodeText, icon="mdi:numeric", mode="TEXT", entity_category=ENTITY_CATEGORY_CONFIG),
-    )
     return cv.Schema(schema).extend(cv.COMPONENT_SCHEMA)
 
 
@@ -300,8 +292,3 @@ async def _update_to_code(var, config):
     cg.add(var.set_dryer_update_text_sensor(status))
     cancel = await button.new_button(config["cancel_dryer_update"])
     await cg.register_parented(cancel, var)
-    # Empty is allowed: the entity clears itself after each code.
-    code = await text.new_text(
-        config["dryer_update_code"], min_length=0, max_length=4, pattern="[0-9]{4}"
-    )
-    await cg.register_parented(code, var)

@@ -107,7 +107,6 @@ static void test_ack_handling() {
         {"state", 1, SH01R_RES_BAD_STATE, Outcome::BadState},
         {"op", 1, SH01R_RES_BAD_OP, Outcome::BadOp},
         {"fault", 1, SH01R_RES_FAULT, Outcome::Fault},
-        {"locked", 1, SH01R_RES_LOCKED, Outcome::Locked},
         {"unknown code", 1, 200, Outcome::BadOp},
         {"other seq", 7, SH01R_RES_OK, Outcome::Pending},
         {"nothing processed", 1, SH01R_RES_NONE, Outcome::Pending},

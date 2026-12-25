@@ -15,8 +15,6 @@ void hal_delay_us(uint32_t us);
 void hal_heater(bool on);
 /* Heater and fan off, update request in the mailbox, reset. Does not return. */
 void hal_enter_bootloader(void);
-/* SH01B_CODE_TRIES wrong update codes since power-up (sh01_boot.h). */
-bool hal_update_locked(void);
 void hal_fan_percent(uint8_t percent);
 void hal_click(void);
 void hal_error_signal(void);

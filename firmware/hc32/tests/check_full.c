@@ -22,14 +22,11 @@ static void refuse(const char *what) {
 bool boot_port_erase(uint32_t page) { (void)page, refuse("erase"); return false; }
 bool boot_port_program(uint32_t a, uint32_t w) { (void)a, (void)w, refuse("program"); return false; }
 bool boot_port_exchange(const uint8_t s[SH01B_STATUS_LEN], uint8_t r[SH01B_REPLY_LEN]) { (void)s, (void)r, refuse("talk"); return false; }
-uint32_t boot_port_random(boot_random_t u) { return u; }
-bool boot_port_entropy_ok(void) { return true; }
-void boot_port_show_code(const uint8_t c[SH01B_CODE_LEN]) { (void)c; }
+uint16_t boot_port_session(void) { return 1u; }
+void boot_port_show_prompt(void) {}
 void boot_port_show_progress(uint8_t p) { (void)p; }
 void boot_port_show_result(sh01b_fail_t f) { (void)f; }
-uint32_t boot_port_misses(void) { return 0u; }
-void boot_port_set_misses(uint32_t n) { (void)n, refuse("count a miss"); }
-bool boot_port_key(void) { return false; }
+boot_keys_t boot_port_key(void) { return BOOT_KEY_NONE; }
 void boot_port_busy(void) {}
 
 static bool vectors_ok(uint32_t base, uint32_t end) {

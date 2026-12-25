@@ -1,11 +1,5 @@
 #include "boot.h"
 
-static bool same_code(const uint8_t *a, const uint8_t *b) {
-    for (unsigned i = 0u; i < SH01B_CODE_LEN; ++i)
-        if (a[i] != b[i])
-            return false;
-    return true;
-}
 static bool expired(uint32_t now, uint32_t deadline) { return (int32_t)(now - deadline) >= 0; }
 
 static uint32_t image_crc(uint32_t length) {
@@ -38,31 +32,15 @@ static bool image_plausible(uint32_t length) {
            reset > SH01B_APP_BASE && reset < SH01B_APP_BASE + length;
 }
 
-static void new_code(boot_t *b, uint32_t now) {
-    for (;;) {
-        /* 14 bits, rejecting 10000..16383, keeps every code equally likely. */
-        uint32_t r = boot_port_random(BOOT_RANDOM_CODE) & 0x3FFFu;
-        if (r >= 10000u)
-            continue;
-        for (unsigned i = SH01B_CODE_LEN; i--; r /= 10u)
-            b->code[i] = (uint8_t)('0' + r % 10u);
-        if (!same_code(b->code, b->rejected))
-            break;
-    }
-    b->code_shown_at = now;
-    boot_port_show_code(b->code);
-}
-
-bool boot_locked(void) { return boot_port_misses() >= SH01B_CODE_TRIES; }
-
-/* Offers what is left of this power cycle's tries; the caller checks some are. */
-static void wait_for_code(boot_t *b, uint32_t now) {
-    b->status.state = SH01B_STATE_WAIT_CODE;
-    b->status.detail = (uint8_t)(SH01B_CODE_TRIES - boot_port_misses());
+static void wait_for_confirm(boot_t *b, uint32_t now) {
+    b->status.state = SH01B_STATE_WAIT_CONFIRM;
+    b->status.detail = 0u;
     b->status.want_offset = 0u;
     b->status.image_len = 0u;
-    b->deadline = now + SH01B_CODE_TIMEOUT_MS;
-    new_code(b, now);
+    b->hold = BOOT_HOLD_UNARMED; /* a key held since before the prompt approves nothing */
+    b->key_at = now;
+    b->deadline = now + SH01B_CONFIRM_TIMEOUT_MS;
+    boot_port_show_prompt();
 }
 
 /* DONE or FAILED, judged on what Flash now holds. */
@@ -78,29 +56,19 @@ static void finish(boot_t *b, uint32_t now, sh01b_fail_t fail) {
 
 void boot_begin(boot_t *b, uint32_t now) {
     *b = (boot_t){0};
-    while (!b->status.session)
-        b->status.session = (uint16_t)boot_port_random(BOOT_RANDOM_SESSION);
+    b->status.session = boot_port_session();
     b->status.boot_major = SH01_BOOT_MAJOR;
     b->status.boot_minor = SH01_BOOT_MINOR;
     b->status.flags = boot_app_valid() ? SH01B_FLAG_APP_VALID : 0u;
-    if (boot_locked())
-        finish(b, now, SH01B_FAIL_CODE);
-    else if (!boot_port_entropy_ok())
-        finish(b, now, SH01B_FAIL_ENTROPY);
-    else
-        wait_for_code(b, now);
+    wait_for_confirm(b, now);
 }
 
-/* Right code: the record goes first, so from here on no app is valid until
+/* Approved: the record goes first, so from here on no app is valid until
  * the new one is written, verified and committed. */
-static void accept(boot_t *b, const sh01b_reply_t *r, uint32_t now) {
-    bool ok;
-    if (!r->image_len || r->image_len > SH01B_APP_MAX) {
-        finish(b, now, SH01B_FAIL_HEADER);
-        return;
-    }
-    ok = boot_port_erase(SH01B_RECORD_BASE);
-    for (uint32_t page = 0u; ok && page < r->image_len; page += SH01B_PAGE_BYTES) {
+static void accept(boot_t *b, const sh01b_reply_t *offer, uint32_t now) {
+    uint32_t length = offer->image_len;
+    bool ok = boot_port_erase(SH01B_RECORD_BASE);
+    for (uint32_t page = 0u; ok && page < length; page += SH01B_PAGE_BYTES) {
         boot_port_busy();
         ok = boot_port_erase(SH01B_APP_BASE + page);
     }
@@ -108,34 +76,59 @@ static void accept(boot_t *b, const sh01b_reply_t *r, uint32_t now) {
         finish(b, now, SH01B_FAIL_FLASH);
         return;
     }
+    b->image_crc = offer->image_crc;
     b->status.flags = 0u;
     b->status.state = SH01B_STATE_RECEIVING;
     b->status.detail = 0u;
-    b->status.image_len = r->image_len;
-    b->image_crc = r->image_crc;
+    b->status.image_len = (uint16_t)length;
     b->deadline = now + SH01B_DATA_TIMEOUT_MS;
     boot_port_show_progress(0u);
 }
 
-static void code_entered(boot_t *b, const sh01b_reply_t *r, uint32_t now) {
-    /* Too early to be typed by someone at the display, or the bridge repeating
-     * the guess that was just refused. */
-    if (now - b->code_shown_at < SH01_BOOT_CODE_MIN_MS || same_code(r->code, b->rejected))
-        return;
-    if (same_code(r->code, b->code)) {
-        accept(b, r, now);
-        return;
+/* One key sample of M at `now`. True when it completes a hold, which spends
+ * it: the caller has this one exchange to take the offer.
+ *
+ *   any       sample gap > KEY_GAP_MS  HOLDING -> UNARMED, then as below
+ *   UNARMED   M up                     -> RELEASING(now)
+ *   RELEASING M down                   -> UNARMED
+ *             M up, RELEASE_MS since   -> READY
+ *   READY     M down                   -> HOLDING(now)
+ *   HOLDING   M up                     -> READY
+ *             M down, HOLD_MS since    -> UNARMED, true
+ */
+static bool hold_step(boot_t *b, bool m, uint32_t now) {
+    if (now - b->key_at > SH01_BOOT_KEY_GAP_MS && b->hold == BOOT_HOLD_HOLDING)
+        b->hold = BOOT_HOLD_UNARMED;
+    b->key_at = now;
+    switch (b->hold) {
+    case BOOT_HOLD_UNARMED:
+        if (!m) {
+            b->hold = BOOT_HOLD_RELEASING;
+            b->since = now;
+        }
+        break;
+    case BOOT_HOLD_RELEASING:
+        if (m)
+            b->hold = BOOT_HOLD_UNARMED;
+        else if (now - b->since >= SH01_BOOT_RELEASE_MS)
+            b->hold = BOOT_HOLD_READY;
+        break;
+    case BOOT_HOLD_READY:
+        if (m) {
+            b->hold = BOOT_HOLD_HOLDING;
+            b->since = now;
+        }
+        break;
+    default: /* HOLDING */
+        if (!m)
+            b->hold = BOOT_HOLD_READY;
+        else if (now - b->since >= SH01B_HOLD_MS) {
+            b->hold = BOOT_HOLD_UNARMED;
+            return true;
+        }
+        break;
     }
-    /* Counted before anything else, so no reset or session can undo it. */
-    boot_port_set_misses(boot_port_misses() + 1u);
-    for (unsigned i = 0u; i < SH01B_CODE_LEN; ++i)
-        b->rejected[i] = r->code[i];
-    if (boot_locked()) {
-        finish(b, now, SH01B_FAIL_CODE);
-        return;
-    }
-    b->status.detail = (uint8_t)(SH01B_CODE_TRIES - boot_port_misses());
-    new_code(b, now);
+    return false;
 }
 
 static void commit(boot_t *b, uint32_t now) {
@@ -175,43 +168,44 @@ static void receive(boot_t *b, const sh01b_reply_t *r, uint32_t now) {
 }
 
 boot_next_t boot_step(boot_t *b, uint32_t now) {
+    boot_keys_t keys = boot_port_key(); /* first: `now` is when they were read */
     uint8_t out[SH01B_STATUS_LEN], in[SH01B_REPLY_LEN];
     sh01b_reply_t r;
     sh01b_status_pack(&b->status, out);
     bool got = boot_port_exchange(out, in) && sh01b_reply_unpack(in, &r) &&
                r.session_echo == b->status.session;
     switch (b->status.state) {
-    case SH01B_STATE_WAIT_CODE:
+    case SH01B_STATE_WAIT_CONFIRM:
     case SH01B_STATE_RECEIVING:
         if (expired(now, b->deadline))
             finish(b, now, SH01B_FAIL_TIMEOUT);
-        /* Someone at the dryer cancels; in recovery there is nothing to go back to. */
-        else if ((b->status.flags & SH01B_FLAG_APP_VALID) && boot_port_key())
+        /* Someone at the dryer cancels; in recovery, and once the old app is
+         * erased, there is nothing to go back to. */
+        else if ((b->status.flags & SH01B_FLAG_APP_VALID) && (keys & BOOT_KEY_OTHER))
             finish(b, now, SH01B_FAIL_ABORTED);
-        else if (!got)
-            break;
-        else if (r.type == SH01B_REPLY_ABORT)
+        else if (got && r.type == SH01B_REPLY_ABORT)
             finish(b, now, SH01B_FAIL_ABORTED);
-        else if (r.type == SH01B_REPLY_CODE && b->status.state == SH01B_STATE_WAIT_CODE)
-            code_entered(b, &r, now);
-        else if (r.type == SH01B_REPLY_DATA && b->status.state == SH01B_STATE_RECEIVING)
-            receive(b, &r, now);
+        else if (b->status.state == SH01B_STATE_RECEIVING) {
+            if (got && r.type == SH01B_REPLY_DATA)
+                receive(b, &r, now);
+        }
+        /* Only an offer in the exchange that completes the hold is taken: a
+         * bridge gone since its last one would leave the erased app
+         * unreplaced. Length 0 offers nothing. */
+        else if (hold_step(b, (keys & BOOT_KEY_M) != 0u, now) && got && r.type == SH01B_REPLY_HEADER &&
+                 r.image_len && r.image_len <= SH01B_APP_MAX)
+            accept(b, &r, now);
         break;
     default: /* DONE, FAILED: keep reporting until the deadline */
         if (!expired(now, b->deadline))
             break;
         if (b->status.flags & SH01B_FLAG_APP_VALID)
             return BOOT_START_APP;
-        /* Recovery: nothing else to start. Locked out, or no noise for codes:
-         * no code until a power cycle or reset, FAILED reported meanwhile. */
-        if (!boot_locked() && b->status.detail != SH01B_FAIL_ENTROPY)
-            wait_for_code(b, now);
+        wait_for_confirm(b, now); /* recovery: nothing else to start */
         break;
     }
     return BOOT_STAY;
 }
-
-bool boot_report_over(const boot_t *b, uint32_t now) { return expired(now, b->deadline); }
 
 uint32_t boot_poll_ms(const boot_t *b) {
     return b->status.state == SH01B_STATE_RECEIVING ? SH01B_POLL_DATA_MS : SH01B_POLL_IDLE_MS;

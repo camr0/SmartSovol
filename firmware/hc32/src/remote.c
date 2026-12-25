@@ -80,7 +80,5 @@ void remote_task(uint32_t now) {
         return;
     ack_seq = cmd.seq;
     ack_result = (uint8_t)controller_remote(&cmd, hal_millis());
-    if (cmd.op == SH01R_OP_ENTER_UPDATE && ack_result == SH01R_RES_OK && hal_update_locked())
-        ack_result = SH01R_RES_LOCKED;
     update_acked = cmd.op == SH01R_OP_ENTER_UPDATE && ack_result == SH01R_RES_OK;
 }

@@ -9,6 +9,12 @@
 #include "dryer_link.h"
 #include "sh01_boot.h"
 
+// The update card's summary; the "Dryer update" status is appended. Short: Home
+// Assistant keeps 255 characters. The status says whether the power key
+// cancels: in recovery it doesn't.
+static const char *const kUpdateSummary = "Stop drying first. The dryer restarts and shows UPd?: hold M on the dryer "
+                                          "until flashing starts (about 2 seconds).";
+
 // The HC32 application binary embedded at compile time.
 struct FirmwareImage {
     const uint8_t *data = nullptr;  // nullptr = no image bundled
@@ -21,7 +27,7 @@ enum class UpdatePhase : uint8_t {
     Idle,
     Requested,  // ENTER_UPDATE sent, waiting for the ack
     WaitDryer,  // acked, waiting for the bootloader's first frame
-    WaitCode,   // the bootloader shows a code
+    WaitConfirm, // the bootloader asks to hold M on the dryer
     Sending,    // the bootloader is receiving the image
     Done,
     Failed      // see failure()
@@ -33,7 +39,6 @@ enum class UpdateFailure : uint8_t {
     Drying,       // ENTER_UPDATE refused with BAD_STATE
     Fault,        // refused with FAULT
     Unsupported,  // refused with BAD_OP: the dryer firmware predates updates
-    Locked,       // refused with LOCKED: power-cycle the dryer first
     Refused,      // any other refusal
     Offline,      // no status from the dryer
     Busy,         // another command is pending
@@ -41,14 +46,13 @@ enum class UpdateFailure : uint8_t {
     // While the bootloader runs.
     LostDryer,    // its frames stopped before DONE or FAILED
     Cancelled,    // cancelled before the bootloader showed up
+    Incompatible, // a bootloader of another protocol version: reflash it over USB
     // Reported by the bootloader (sh01b_fail_t).
-    Code,
     Timeout,
     Header,
     Flash,
     Crc,
     Aborted,
-    Entropy,
     BootOther     // a reason this bridge doesn't know
 };
 
@@ -58,7 +62,7 @@ public:
     // after its ack, and the bootloader polls every SH01B_POLL_IDLE_MS.
     static constexpr uint32_t kEnterTimeoutMs = 20000;
     // Without a bootloader frame for this long it has gone. It pauses for
-    // erasing after a right code, well under a second.
+    // erasing after approval, well under a second.
     static constexpr uint32_t kPresentMs = 3000;
 
     void setImage(const FirmwareImage &image) { image_ = image; }
@@ -66,12 +70,11 @@ public:
 
     // Starts an update ("Dryer firmware" install): sends ENTER_UPDATE through link.
     void start(DryerLink &link, uint32_t now);
-    // "Dryer update code". False if not waiting for a code or not 4 digits.
-    bool submitCode(const char *code, uint32_t now);
     // Ends the update: ABORT to the bootloader, or stop waiting for it.
     void cancel(uint32_t now);
 
-    // A frame with magic SH01B_STATUS_MAGIC. False (and ignored) if malformed.
+    // A frame with magic SH01B_STATUS_MAGIC. False if malformed (ignored) or
+    // from a bootloader of another protocol version (fails as Incompatible).
     bool receive(const uint8_t *data, size_t len, uint32_t now);
     // A valid application status frame came: the bootloader has gone. An
     // app running the bundled version after a transfer means DONE was missed.
@@ -85,10 +88,9 @@ public:
     bool busy(uint32_t now) const {
         return present(now) || phase_ == UpdatePhase::Requested || phase_ == UpdatePhase::WaitDryer;
     }
-    // The reply for the bootloader's reads: ABORT, CODE, DATA or NONE. A CODE
-    // stays until the status shows the bootloader consumed it; the bootloader
-    // ignores it meanwhile (shown < 3 s, or the guess it just refused). DATA
-    // carries the chunk the bootloader will want when it reads it (see receive).
+    // The reply for the bootloader's reads: ABORT, HEADER, DATA or NONE. HEADER
+    // offers the image while the bootloader waits for M; DATA carries the chunk
+    // the bootloader will want when it reads it (see receive).
     void replyFrame(uint8_t out[SH01B_REPLY_LEN]) const;
 
     UpdatePhase phase() const { return phase_; }
@@ -96,7 +98,7 @@ public:
     // From the request until DONE or FAILED.
     bool active() const {
         return phase_ == UpdatePhase::Requested || phase_ == UpdatePhase::WaitDryer ||
-               phase_ == UpdatePhase::WaitCode || phase_ == UpdatePhase::Sending;
+               phase_ == UpdatePhase::WaitConfirm || phase_ == UpdatePhase::Sending;
     }
     // Percent of the image written while sending (0..99), else -1.
     int progress() const;
@@ -112,11 +114,6 @@ private:
     uint32_t lastRxMs_ = 0;
     uint32_t startMs_ = 0;
     uint32_t requestId_ = 0;  // DryerLink id of our ENTER_UPDATE
-    // A submitted code, until the bootloader's status moves on.
-    bool codePending_ = false;
-    uint8_t code_[SH01B_CODE_LEN]{};
-    uint16_t codeSession_ = 0;
-    uint8_t codeTries_ = 0;
     // ABORT for abortSession_; 0 = the next session that shows up.
     bool abort_ = false;
     uint16_t abortSession_ = 0;

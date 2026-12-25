@@ -1,137 +1,158 @@
-// DryerUpdate against a simulated bootloader and bus. The bus behaves like
-// DryerBus with the link task: the dryer reads right after it writes, so it
-// gets the frames prepared after its previous status (one exchange of lag).
+// DryerUpdate against the real HC32 bootloader core (firmware/hc32/boot/boot.c,
+// built in by boot_core.c) on a fake board: Flash, display, clock and bus.
+// The bus behaves like DryerBus with the link task: the dryer reads right
+// after it writes, so it gets the frame loaded after its previous status
+// (one exchange of lag).
 #include <stdio.h>
 #include <string.h>
 #include <unity.h>
 
+extern "C" {
+#include "boot.h"
+}
 #include "dryer_update.h"
 
 void setUp() {}
 void tearDown() {}
 
 static const uint16_t kLen = 1000;  // not a multiple of 16: the last chunk is padded
-static uint8_t imageBytes[kLen];
+static const uint16_t kChunks = (kLen + SH01B_CHUNK - 1) / SH01B_CHUNK;
+static uint8_t imageBytes[kLen], oldApp[600];
+
+// A SmartSovol app as the bootloader checks it: stack, reset vector, info.
+static void makeApp(uint8_t *p, uint16_t len, uint8_t seed) {
+    for (uint16_t i = 0; i < len; ++i)
+        p[i] = static_cast<uint8_t>(i * 7 + seed);
+    sh01b_put32(p, SH01B_RAM_KEPT);
+    sh01b_put32(p + 4, SH01B_APP_BASE + 0x101u);
+    sh01b_put32(p + SH01B_INFO_OFFSET, SH01B_INFO_MAGIC);
+}
 
 static FirmwareImage image() {
-    for (uint16_t i = 0; i < kLen; ++i)
-        imageBytes[i] = static_cast<uint8_t>(i * 7 + 3);
+    makeApp(imageBytes, kLen, 3);
     return {imageBytes, kLen, sh01b_crc32(0, imageBytes, kLen), 1, 1};
 }
 
-// The HC32 bootloader as docs/UPDATE.md and boot/boot.c describe it.
-static const uint32_t kCodeMinMs = 3000;  // SH01_BOOT_CODE_MIN_MS
+// ---- The bootloader's board ----
+static uint8_t flash[0x8000];
+static uint32_t rng, misses;
+static uint8_t shown[SH01B_CODE_LEN + 1];
+static uint8_t loaded[SH01B_REPLY_LEN];  // the frame the bridge has set
+static uint8_t lastStatus[SH01B_STATUS_LEN];
+static unsigned codeReplies;  // CODE replies the bootloader read
+static unsigned dropEvery, exchangeCount;  // every Nth reply is lost on the bus
 
-struct Bootloader {
-    uint16_t session = 0x1234;
-    uint8_t state = SH01B_STATE_WAIT_CODE;
-    uint8_t detail = SH01B_CODE_TRIES;
-    char code[5] = "4711";
-    uint32_t shownAt = 0;  // when code went on the display
-    char rejected[5] = "";  // the last wrong guess
-    uint16_t want = 0, imageLen = 0;
-    uint32_t imageCrc = 0;
-    uint8_t flash[SH01B_APP_MAX];
-    unsigned codesSeen = 0;     // CODE replies for this session
-    unsigned codesCounted = 0;  // of those, guesses that counted
+static bool writable(uint32_t a) { return a >= SH01B_APP_BASE && a < 0x7000; }
 
-    Bootloader() { memset(flash, 0xFF, sizeof flash); }
+extern "C" {
+uint32_t boot_port_read32(uint32_t a) {
+    uint32_t v;
+    memcpy(&v, &flash[a], 4);
+    return v;
+}
+bool boot_port_erase(uint32_t page) {
+    TEST_ASSERT_TRUE(writable(page));
+    memset(&flash[page], 0xFF, SH01B_PAGE_BYTES);
+    return true;
+}
+bool boot_port_program(uint32_t a, uint32_t word) {
+    TEST_ASSERT_TRUE(writable(a));
+    TEST_ASSERT_EQUAL_HEX32(word, boot_port_read32(a) & word);  // only clears bits
+    memcpy(&flash[a], &word, 4);
+    return true;
+}
+bool boot_port_exchange(const uint8_t status[SH01B_STATUS_LEN], uint8_t reply[SH01B_REPLY_LEN]) {
+    memcpy(lastStatus, status, SH01B_STATUS_LEN);
+    if (dropEvery && ++exchangeCount % dropEvery == 0)
+        return false;  // the status arrived, the reply read failed
+    memcpy(reply, loaded, SH01B_REPLY_LEN);
+    codeReplies += loaded[0] == SH01B_REPLY_MAGIC && loaded[1] == SH01B_REPLY_CODE;
+    return true;
+}
+uint32_t boot_port_random(boot_random_t) {
+    rng ^= rng << 13;
+    rng ^= rng >> 17;
+    rng ^= rng << 5;
+    return rng;
+}
+bool boot_port_entropy_ok(void) { return true; }
+void boot_port_show_code(const uint8_t code[SH01B_CODE_LEN]) { memcpy(shown, code, SH01B_CODE_LEN); }
+void boot_port_show_progress(uint8_t) {}
+void boot_port_show_result(sh01b_fail_t) {}
+uint32_t boot_port_misses(void) { return misses; }
+void boot_port_set_misses(uint32_t n) { misses = n; }
+bool boot_port_key(void) { return false; }
+void boot_port_busy(void) {}
+}
 
-    void showCode(const char *c, uint32_t now) {
-        strcpy(code, c);
-        shownAt = now;
-    }
-
-    void status(uint8_t out[SH01B_STATUS_LEN]) const {
-        sh01b_status_t s{};
-        s.session = session;
-        s.state = state;
-        s.detail = detail;
-        s.want_offset = want;
-        s.image_len = imageLen;
-        s.boot_major = 1;
-        s.flags = SH01B_FLAG_APP_VALID;
-        sh01b_status_pack(&s, out);
-    }
-
-    void reply(const uint8_t in[SH01B_REPLY_LEN], uint32_t now) {
-        sh01b_reply_t r;
-        if (!sh01b_reply_unpack(in, &r) || r.session_echo != session)
-            return;
-        if (r.type == SH01B_REPLY_ABORT && (state == SH01B_STATE_WAIT_CODE || state == SH01B_STATE_RECEIVING)) {
-            state = SH01B_STATE_FAILED;
-            detail = SH01B_FAIL_ABORTED;
-        } else if (r.type == SH01B_REPLY_CODE && state == SH01B_STATE_WAIT_CODE) {
-            ++codesSeen;
-            // Too early to have been typed, or the guess just refused.
-            if (now - shownAt < kCodeMinMs || memcmp(r.code, rejected, SH01B_CODE_LEN) == 0)
-                return;
-            ++codesCounted;
-            if (memcmp(r.code, code, SH01B_CODE_LEN) != 0) {
-                memcpy(rejected, r.code, SH01B_CODE_LEN);
-                code[3] = static_cast<char>(code[3] == '9' ? '0' : code[3] + 1);
-                shownAt = now;
-                if (--detail == 0) {
-                    state = SH01B_STATE_FAILED;
-                    detail = SH01B_FAIL_CODE;
-                }
-            } else if (r.image_len == 0 || r.image_len > SH01B_APP_MAX) {
-                state = SH01B_STATE_FAILED;
-                detail = SH01B_FAIL_HEADER;
-            } else {
-                state = SH01B_STATE_RECEIVING;
-                imageLen = r.image_len;
-                imageCrc = r.image_crc;
-                want = 0;
-            }
-        } else if (r.type == SH01B_REPLY_DATA && state == SH01B_STATE_RECEIVING && r.offset == want) {
-            memcpy(&flash[want], r.data, SH01B_CHUNK);
-            want = static_cast<uint16_t>(want + SH01B_CHUNK);
-            if (want >= imageLen) {
-                const bool ok = sh01b_crc32(0, flash, imageLen) == imageCrc;
-                state = ok ? SH01B_STATE_DONE : SH01B_STATE_FAILED;
-                detail = ok ? 0 : SH01B_FAIL_CRC;
-            }
-        }
-    }
-
-    void reboot(uint16_t newSession, uint32_t now) {
-        *this = Bootloader();
-        session = newSession;
-        showCode("0815", now);
-    }
-};
+static void installOldApp() {
+    makeApp(oldApp, sizeof oldApp, 9);
+    memcpy(&flash[SH01B_APP_BASE], oldApp, sizeof oldApp);
+    sh01b_put32(&flash[SH01B_RECORD_BASE], SH01B_RECORD_MAGIC);
+    sh01b_put32(&flash[SH01B_RECORD_BASE + 4], sizeof oldApp);
+    sh01b_put32(&flash[SH01B_RECORD_BASE + 8], sh01b_crc32(0, oldApp, sizeof oldApp));
+    sh01b_put32(&flash[SH01B_RECORD_BASE + 12], ~SH01B_RECORD_MAGIC);
+}
 
 struct Rig {
     DryerLink link;
     DryerUpdate update;
-    Bootloader boot;
-    uint32_t now = 10000;  // the first code has been shown for long enough
-    uint8_t steady[SH01B_REPLY_LEN]{};
+    boot_t boot{};
+    bool inBoot = false;
+    bool appStarted = false;
+    uint32_t now = 10000;
+    unsigned receivingExchanges = 0;
 
-    Rig() { update.setImage(image()); }
+    explicit Rig(bool withOldApp = true) {
+        memset(flash, 0xFF, sizeof flash);
+        memset(loaded, 0, sizeof loaded);
+        rng = 0x2545F491u;
+        misses = 0;
+        codeReplies = dropEvery = exchangeCount = 0;
+        if (withOldApp)
+            installOldApp();
+        update.setImage(image());
+    }
+
+    // Reset into the bootloader in update mode (requested, or recovery).
+    void dryerReboots() {
+        boot_begin(&boot, now);
+        inBoot = true;
+        appStarted = false;
+    }
 
     // What the link task does after every frame and timer tick.
     void linkStep() {
         link.tick(now);
         update.tick(link, now);
-        if (!update.present(now))
-            return;
-        update.replyFrame(steady);
+        if (update.present(now))
+            update.replyFrame(loaded);
+        else
+            memset(loaded, 0, sizeof loaded);  // a command frame: no reply magic
     }
 
-    // One bootloader poll: write a status, read a reply.
+    // One bootloader poll: write a status, read the loaded reply, act on it.
     void exchange() {
-        now += SH01B_POLL_DATA_MS;
-        uint8_t raw[SH01B_STATUS_LEN];
-        boot.status(raw);
-        boot.reply(steady, now);
-        TEST_ASSERT_TRUE(update.receive(raw, sizeof raw, now));
+        TEST_ASSERT_TRUE(inBoot);
+        now += boot_poll_ms(&boot);
+        receivingExchanges += boot.status.state == SH01B_STATE_RECEIVING;
+        if (boot_step(&boot, now) == BOOT_START_APP) {
+            inBoot = false;
+            appStarted = true;
+        }
+        TEST_ASSERT_TRUE(update.receive(lastStatus, sizeof lastStatus, now));
         linkStep();
     }
 
     void exchanges(int n) {
-        for (int i = 0; i < n; ++i)
+        for (int i = 0; i < n && inBoot; ++i)
+            exchange();
+    }
+
+    // Exchanges until the bootloader's state or detail changes, or the app starts.
+    void untilStateChanges() {
+        const uint8_t state = boot.status.state, detail = boot.status.detail;
+        for (int i = 0; i < 20000 && inBoot && boot.status.state == state && boot.status.detail == detail; ++i)
             exchange();
     }
 
@@ -158,8 +179,25 @@ struct Rig {
         appStatus(1, ackResult);  // the first command has seq 1
     }
 
+    // The person types what the display shows, or gets the first digit wrong.
+    void typeShownCode() {
+        TEST_ASSERT_TRUE(update.submitCode(reinterpret_cast<const char *>(shown), now));
+        linkStep();  // the link task picks it up before the next poll
+    }
+    void typeWrongCode() {
+        char wrong[SH01B_CODE_LEN + 1];
+        memcpy(wrong, shown, sizeof wrong);
+        wrong[0] = static_cast<char>('0' + (wrong[0] - '0' + 1) % 10);
+        TEST_ASSERT_TRUE(update.submitCode(wrong, now));
+        linkStep();
+    }
+
+    bool imageCommitted() const {
+        return boot_app_valid() && memcmp(&flash[SH01B_APP_BASE], imageBytes, kLen) == 0;
+    }
+
     const char *text() {
-        static char out[80];
+        static char out[96];
         update.describe(out, sizeof out);
         return out;
     }
@@ -171,26 +209,27 @@ static void test_happy_path_flashes_the_image() {
     TEST_ASSERT_EQUAL_STRING("waiting for dryer", rig.text());
     TEST_ASSERT_TRUE(rig.update.busy(rig.now));
 
-    rig.exchanges(3);
+    rig.dryerReboots();
+    rig.exchanges(2);
     TEST_ASSERT_TRUE(rig.update.present(rig.now));
     TEST_ASSERT_EQUAL_STRING("enter the code shown on the dryer (3 tries left)", rig.text());
-    TEST_ASSERT_TRUE(rig.update.submitCode("4711", rig.now));
-    rig.linkStep();  // the link task picks it up before the next poll
+    rig.typeShownCode();
 
     bool sawProgress = false;
-    for (int i = 0; i < 1000 && rig.boot.state != SH01B_STATE_DONE; ++i) {
+    for (int i = 0; i < 5000 && rig.inBoot; ++i) {
         rig.exchange();
-        sawProgress |= strcmp(rig.text(), "flashing 51%") == 0;  // 512 of 1000 bytes
+        sawProgress |= strncmp(rig.text(), "flashing 5", 10) == 0;
     }
-    rig.exchange();
+    TEST_ASSERT_TRUE(rig.appStarted);
     TEST_ASSERT_TRUE(sawProgress);
-    TEST_ASSERT_EQUAL_UINT(1, rig.boot.codesCounted);
-    TEST_ASSERT_EQUAL_UINT16(kLen, rig.boot.imageLen);
-    TEST_ASSERT_EQUAL_HEX32(sh01b_crc32(0, imageBytes, kLen), rig.boot.imageCrc);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(imageBytes, rig.boot.flash, kLen);
-    for (uint16_t at = kLen; at < 1008; ++at)  // the last chunk's padding
-        TEST_ASSERT_EQUAL_HEX8(0xFF, rig.boot.flash[at]);
+    TEST_ASSERT_TRUE(rig.imageCommitted());
+    TEST_ASSERT_EQUAL_UINT32(0, misses);
     TEST_ASSERT_EQUAL_STRING("done, now 1.1", rig.text());
+
+    char perChunk[64];
+    snprintf(perChunk, sizeof perChunk, "%u exchanges while receiving %u chunks", rig.receivingExchanges,
+             kChunks);
+    TEST_MESSAGE(perChunk);
 
     // The app starts: commands are allowed again, and the result stays.
     rig.appStatus();
@@ -198,35 +237,69 @@ static void test_happy_path_flashes_the_image() {
     TEST_ASSERT_EQUAL_STRING("done, now 1.1", rig.text());
 }
 
-static void test_wrong_code_costs_one_try_then_right_code_works() {
+static void test_lost_replies_slow_the_transfer_but_not_break_it() {
     Rig rig;
-    rig.exchanges(2);  // recovery: the bootloader runs without a request
-    TEST_ASSERT_TRUE(rig.update.submitCode("1111", rig.now));
-    rig.linkStep();
-    rig.exchanges(50);
-    // Offered once more before the bridge saw the verdict, ignored as the
-    // guess just refused; then never again.
-    TEST_ASSERT_EQUAL_UINT(2, rig.boot.codesSeen);
-    TEST_ASSERT_EQUAL_UINT(1, rig.boot.codesCounted);
-    TEST_ASSERT_EQUAL_UINT8(2, rig.boot.detail);
+    dropEvery = 7;
+    rig.dryerReboots();
+    rig.exchanges(2);
+    rig.typeShownCode();
+    for (int i = 0; i < 5000 && rig.inBoot; ++i)
+        rig.exchange();
+    TEST_ASSERT_TRUE(rig.imageCommitted());
+    TEST_ASSERT_EQUAL_STRING("done, now 1.1", rig.text());
+}
+
+static void test_wrong_code_costs_one_try_then_right_code_works() {
+    Rig rig(false);
+    rig.dryerReboots();  // recovery: the bootloader runs without a request
+    rig.exchanges(2);
+    rig.typeWrongCode();
+    rig.untilStateChanges();
+    rig.exchanges(200);
+    // The bridge offers it once more before it sees the verdict; the
+    // bootloader ignores the repeat, so it costs one try.
+    TEST_ASSERT_EQUAL_UINT32(1, misses);
     TEST_ASSERT_EQUAL_STRING("wrong code, enter the code shown on the dryer (2 tries left)", rig.text());
 
-    // Typed within 3 s of the new code: offered until it counts.
-    TEST_ASSERT_TRUE(rig.update.submitCode(rig.boot.code, rig.now));
-    rig.linkStep();
-    for (int i = 0; i < 2000 && rig.boot.state == SH01B_STATE_WAIT_CODE; ++i)
+    rig.typeShownCode();
+    rig.untilStateChanges();
+    TEST_ASSERT_EQUAL_UINT8(SH01B_STATE_RECEIVING, rig.boot.status.state);
+    for (int i = 0; i < 5000 && rig.inBoot; ++i)
         rig.exchange();
-    TEST_ASSERT_EQUAL_UINT(2, rig.boot.codesCounted);
-    TEST_ASSERT_EQUAL_UINT8(SH01B_STATE_RECEIVING, rig.boot.state);
-    rig.exchange();  // the status that tells the bridge
-    TEST_ASSERT_TRUE(rig.update.phase() == UpdatePhase::Sending);
+    TEST_ASSERT_TRUE(rig.imageCommitted());
+    TEST_ASSERT_EQUAL_UINT32(1, misses);
+}
+
+static void test_wrong_codes_lock_out_and_keep_the_old_app() {
+    Rig rig;
+    rig.request();
+    rig.dryerReboots();
+    rig.exchanges(2);
+    for (unsigned i = 0; i < SH01B_CODE_TRIES; ++i) {
+        rig.typeWrongCode();
+        rig.untilStateChanges();
+        rig.exchanges(50);  // a second to read the new code
+    }
+    TEST_ASSERT_EQUAL_UINT32(SH01B_CODE_TRIES, misses);
+    TEST_ASSERT_TRUE(boot_locked());
+    TEST_ASSERT_EQUAL_STRING("failed: wrong code too many times, power-cycle the dryer to try again", rig.text());
+    rig.exchanges(200);
+    TEST_ASSERT_TRUE(rig.appStarted);  // the old app, untouched
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(oldApp, &flash[SH01B_APP_BASE], sizeof oldApp);
+    TEST_ASSERT_TRUE(boot_app_valid());
+
+    // A later bootloader entry before a power cycle shows no code.
+    rig.dryerReboots();
+    rig.exchanges(3);
+    TEST_ASSERT_EQUAL_STRING("failed: wrong code too many times, power-cycle the dryer to try again", rig.text());
+    TEST_ASSERT_FALSE(rig.update.submitCode(reinterpret_cast<const char *>(shown), rig.now));
 }
 
 static void test_codes_that_must_not_be_sent() {
     const struct {
         const char *name;
         const char *code;
-        bool promptMovesOn;  // a new code shows before the link task runs
+        bool promptMovesOn;  // a new prompt shows before the link task runs
         bool accepted;
     } cases[] = {
         {"letters", "12a4", false, false},
@@ -235,37 +308,35 @@ static void test_codes_that_must_not_be_sent() {
         {"typed for a prompt that has moved on", "4711", true, true},
     };
     for (const auto &c : cases) {
-        Rig rig;
+        Rig rig(false);
+        rig.dryerReboots();
         rig.exchanges(2);
         TEST_ASSERT_EQUAL_MESSAGE(c.accepted, rig.update.submitCode(c.code, rig.now), c.name);
-        if (c.promptMovesOn) {
-            rig.boot.showCode("4712", rig.now);
-            rig.boot.detail = 2;
-            rig.exchange();
-        }
+        if (c.promptMovesOn)
+            --rig.boot.status.detail;  // as after another try
         rig.exchanges(20);
-        TEST_ASSERT_EQUAL_UINT_MESSAGE(0, rig.boot.codesSeen, c.name);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(0, codeReplies, c.name);
     }
 }
 
-static void test_session_change_mid_transfer_starts_over() {
+static void test_power_cut_mid_transfer_starts_over() {
     Rig rig;
+    rig.request();
+    rig.dryerReboots();
     rig.exchanges(2);
-    rig.update.submitCode("4711", rig.now);
-    rig.linkStep();
+    rig.typeShownCode();
+    rig.untilStateChanges();
     rig.exchanges(40);
     TEST_ASSERT_TRUE(rig.update.phase() == UpdatePhase::Sending);
 
-    rig.boot.reboot(0x5678, rig.now);  // e.g. a power cut: a new session and code
+    rig.dryerReboots();  // a new session and code; no valid app now
     rig.exchanges(3);
     TEST_ASSERT_EQUAL_STRING("enter the code shown on the dryer (3 tries left)", rig.text());
-    TEST_ASSERT_TRUE(rig.update.submitCode("0815", rig.now));
-    rig.linkStep();
-    for (int i = 0; i < 3000 && rig.boot.state != SH01B_STATE_DONE; ++i)
+    rig.typeShownCode();
+    for (int i = 0; i < 5000 && rig.inBoot; ++i)
         rig.exchange();
-    TEST_ASSERT_EQUAL_UINT8(SH01B_STATE_DONE, rig.boot.state);
-    TEST_ASSERT_EQUAL_UINT(1, rig.boot.codesCounted);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(imageBytes, rig.boot.flash, kLen);
+    TEST_ASSERT_TRUE(rig.imageCommitted());
+    TEST_ASSERT_EQUAL_STRING("done, now 1.1", rig.text());
 }
 
 static void test_bootloader_failures_in_words() {
@@ -284,9 +355,11 @@ static void test_bootloader_failures_in_words() {
     };
     for (const auto &c : cases) {
         Rig rig;
+        rig.dryerReboots();
         rig.exchanges(2);
-        rig.boot.state = SH01B_STATE_FAILED;
-        rig.boot.detail = c.reason;
+        rig.boot.status.state = SH01B_STATE_FAILED;
+        rig.boot.status.detail = c.reason;
+        rig.boot.deadline = rig.now + 1000;
         rig.exchange();
         TEST_ASSERT_EQUAL_STRING(c.expect, rig.text());
     }
@@ -334,10 +407,11 @@ static void test_contact_lost_mid_transfer() {
     };
     for (const auto &c : cases) {
         Rig rig;
+        rig.dryerReboots();
         rig.exchanges(2);
-        rig.update.submitCode("4711", rig.now);
-        rig.linkStep();
-        rig.exchanges(40);
+        rig.typeShownCode();
+        rig.untilStateChanges();
+        rig.exchanges(20);
         TEST_ASSERT_TRUE(rig.update.phase() == UpdatePhase::Sending);
         rig.now += c.silentMs;
         rig.linkStep();
@@ -351,13 +425,15 @@ static void test_contact_lost_mid_transfer() {
 static void test_cancel() {
     // Mid-transfer: ABORT until the bootloader reports it.
     Rig rig;
+    rig.dryerReboots();
     rig.exchanges(2);
-    rig.update.submitCode("4711", rig.now);
-    rig.linkStep();
-    rig.exchanges(40);
+    rig.typeShownCode();
+    rig.untilStateChanges();
+    rig.exchanges(20);
     rig.update.cancel(rig.now);
     rig.exchanges(3);
-    TEST_ASSERT_EQUAL_UINT8(SH01B_FAIL_ABORTED, rig.boot.detail);
+    TEST_ASSERT_EQUAL_UINT8(SH01B_STATE_FAILED, rig.boot.status.state);
+    TEST_ASSERT_EQUAL_UINT8(SH01B_FAIL_ABORTED, rig.boot.status.detail);
     TEST_ASSERT_EQUAL_STRING("failed: cancelled", rig.text());
 
     // Before the bootloader shows up: its session gets ABORT when it does.
@@ -365,17 +441,20 @@ static void test_cancel() {
     early.request();
     early.update.cancel(early.now);
     TEST_ASSERT_EQUAL_STRING("failed: cancelled", early.text());
+    early.dryerReboots();
     early.exchanges(3);
-    TEST_ASSERT_EQUAL_UINT8(SH01B_STATE_FAILED, early.boot.state);
-    TEST_ASSERT_EQUAL_UINT8(SH01B_FAIL_ABORTED, early.boot.detail);
+    TEST_ASSERT_EQUAL_UINT8(SH01B_STATE_FAILED, early.boot.status.state);
+    TEST_ASSERT_EQUAL_UINT8(SH01B_FAIL_ABORTED, early.boot.status.detail);
 }
 
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_happy_path_flashes_the_image);
+    RUN_TEST(test_lost_replies_slow_the_transfer_but_not_break_it);
     RUN_TEST(test_wrong_code_costs_one_try_then_right_code_works);
+    RUN_TEST(test_wrong_codes_lock_out_and_keep_the_old_app);
     RUN_TEST(test_codes_that_must_not_be_sent);
-    RUN_TEST(test_session_change_mid_transfer_starts_over);
+    RUN_TEST(test_power_cut_mid_transfer_starts_over);
     RUN_TEST(test_bootloader_failures_in_words);
     RUN_TEST(test_request_outcomes);
     RUN_TEST(test_contact_lost_mid_transfer);

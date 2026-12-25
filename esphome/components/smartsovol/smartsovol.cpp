@@ -114,29 +114,25 @@ void SmartSovol::linkTask(void *arg) {
             if (rx.len > 0 && rx.data[0] == SH01B_STATUS_MAGIC)
                 self->update_.receive(rx.data, rx.len, now);
             else if (self->link_.receive(rx.data, rx.len, now))
-                self->update_.appRunning();
+                self->update_.appRunning(self->link_.status());
         }
         // The dryer reads right after it writes, so this frame answers the
         // frame just received at its next exchange.
-        TxFrame frame, once;
+        TxFrame frame;
         {
             LockGuard lock(self->mutex_);
             const uint32_t now = millis();
             self->link_.tick(now);
             self->update_.tick(self->link_, now);
             if (self->update_.present(now)) {
-                frame.len = once.len = SH01B_REPLY_LEN;
+                frame.len = SH01B_REPLY_LEN;
                 self->update_.replyFrame(frame.data);
-                if (!self->update_.takeOnce(once.data))
-                    once.len = 0;
             } else {
                 frame.len = SH01R_CMD_LEN;
                 self->link_.commandFrame(frame.data);
             }
         }
         self->bus_.setFrame(frame);
-        if (once.len != 0)
-            self->bus_.sendOnce(once);
         self->bus_.releaseStuckClock();
     }
 }

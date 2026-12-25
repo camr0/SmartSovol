@@ -33,6 +33,7 @@ enum class UpdateFailure : uint8_t {
     Drying,       // ENTER_UPDATE refused with BAD_STATE
     Fault,        // refused with FAULT
     Unsupported,  // refused with BAD_OP: the dryer firmware predates updates
+    Locked,       // refused with LOCKED: power-cycle the dryer first
     Refused,      // any other refusal
     Offline,      // no status from the dryer
     Busy,         // another command is pending
@@ -71,8 +72,9 @@ public:
 
     // A frame with magic SH01B_STATUS_MAGIC. False (and ignored) if malformed.
     bool receive(const uint8_t *data, size_t len, uint32_t now);
-    // A valid application status frame came: the bootloader has gone.
-    void appRunning();
+    // A valid application status frame came: the bootloader has gone. An
+    // app running the bundled version after a transfer means DONE was missed.
+    void appRunning(const sh01r_status_t &app);
     // Follows the ENTER_UPDATE ack and expires timeouts. Call often.
     void tick(const DryerLink &link, uint32_t now);
 
@@ -82,10 +84,10 @@ public:
     bool busy(uint32_t now) const {
         return present(now) || phase_ == UpdatePhase::Requested || phase_ == UpdatePhase::WaitDryer;
     }
-    // The reply for the bootloader's reads (DATA, ABORT or NONE).
+    // The reply for the bootloader's reads: ABORT, CODE, DATA or NONE. A CODE
+    // stays until the status shows the bootloader consumed it; the bootloader
+    // ignores it meanwhile (shown < 3 s, or the guess it just refused).
     void replyFrame(uint8_t out[SH01B_REPLY_LEN]) const;
-    // A reply for its next read only: the CODE, once per submission.
-    bool takeOnce(uint8_t out[SH01B_REPLY_LEN]);
 
     UpdatePhase phase() const { return phase_; }
     UpdateFailure failure() const { return failure_; }
@@ -101,7 +103,7 @@ private:
     uint32_t lastRxMs_ = 0;
     uint32_t startMs_ = 0;
     uint32_t requestId_ = 0;  // DryerLink id of our ENTER_UPDATE
-    // A submitted code, until handed to the bus or made stale.
+    // A submitted code, until the bootloader's status moves on.
     bool codePending_ = false;
     uint8_t code_[SH01B_CODE_LEN]{};
     uint16_t codeSession_ = 0;
@@ -109,6 +111,10 @@ private:
     // ABORT for abortSession_; 0 = the next session that shows up.
     bool abort_ = false;
     uint16_t abortSession_ = 0;
+    // Contact was lost while the image was being sent: the app showing up with
+    // the bundled version means it was written after all.
+    bool lostSending_ = false;
 
     void fail(UpdateFailure f);
+    void lose();
 };

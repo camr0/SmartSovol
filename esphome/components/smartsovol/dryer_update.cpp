@@ -8,13 +8,14 @@ const char *failureText(UpdateFailure f) {
         case UpdateFailure::Drying: return "refused: dryer is drying";
         case UpdateFailure::Fault: return "refused: dryer has a fault";
         case UpdateFailure::Unsupported: return "refused: dryer firmware can't update";
+        case UpdateFailure::Locked: return "refused: too many wrong codes, power-cycle the dryer to try again";
         case UpdateFailure::Refused: return "refused by the dryer";
         case UpdateFailure::Offline: return "refused: dryer offline";
         case UpdateFailure::Busy: return "refused: another command is pending";
         case UpdateFailure::NoBootloader: return "failed: dryer did not enter update mode";
         case UpdateFailure::LostDryer: return "failed: lost contact with the dryer";
         case UpdateFailure::Cancelled: return "failed: cancelled";
-        case UpdateFailure::Code: return "failed: wrong code too many times";
+        case UpdateFailure::Code: return "failed: wrong code too many times, power-cycle the dryer to try again";
         case UpdateFailure::Timeout: return "failed: timed out";
         case UpdateFailure::Header: return "failed: dryer rejected the image";
         case UpdateFailure::Flash: return "failed: flash error";
@@ -41,6 +42,7 @@ UpdateFailure ackFailure(Outcome o) {
         case Outcome::BadState: return UpdateFailure::Drying;
         case Outcome::Fault: return UpdateFailure::Fault;
         case Outcome::BadOp: return UpdateFailure::Unsupported;
+        case Outcome::Locked: return UpdateFailure::Locked;
         default: return UpdateFailure::Refused;
     }
 }
@@ -104,6 +106,7 @@ bool DryerUpdate::receive(const uint8_t *data, size_t len, uint32_t now) {
     status_ = s;
     present_ = true;
     lastRxMs_ = now;
+    lostSending_ = false;
 
     // A code is for the prompt it was typed at. Once the bootloader has moved
     // on (a verdict, a timeout, a new session), sending it would cost a try.
@@ -128,23 +131,32 @@ bool DryerUpdate::receive(const uint8_t *data, size_t len, uint32_t now) {
     return true;
 }
 
-void DryerUpdate::appRunning() {
-    if (!present_)
-        return;
+void DryerUpdate::lose() {
     present_ = false;
     abort_ = false;
-    if (phase_ == UpdatePhase::WaitCode || phase_ == UpdatePhase::Sending)
+    if (phase_ == UpdatePhase::WaitCode || phase_ == UpdatePhase::Sending) {
+        lostSending_ = phase_ == UpdatePhase::Sending;
         fail(UpdateFailure::LostDryer);
+    }
+}
+
+void DryerUpdate::appRunning(const sh01r_status_t &app) {
+    if (present_)
+        lose();
+    if (!lostSending_)
+        return;
+    lostSending_ = false;
+    if (phase_ == UpdatePhase::Failed && failure_ == UpdateFailure::LostDryer && app.fw_major == image_.major &&
+        app.fw_minor == image_.minor) {
+        phase_ = UpdatePhase::Done;
+        failure_ = UpdateFailure::None;
+    }
 }
 
 void DryerUpdate::tick(const DryerLink &link, uint32_t now) {
     // Latched, so a millis() wrap can't bring the bootloader back.
-    if (present_ && now - lastRxMs_ >= kPresentMs) {
-        present_ = false;
-        abort_ = false;
-        if (phase_ == UpdatePhase::WaitCode || phase_ == UpdatePhase::Sending)
-            fail(UpdateFailure::LostDryer);
-    }
+    if (present_ && now - lastRxMs_ >= kPresentMs)
+        lose();
     if (phase_ == UpdatePhase::Requested && link.last().id == requestId_) {
         const Outcome o = link.last().outcome;
         if (o == Outcome::Ok || o == Outcome::Unknown)  // Unknown: it may have reset already
@@ -165,6 +177,15 @@ void DryerUpdate::replyFrame(uint8_t out[SH01B_REPLY_LEN]) const {
     r.session_echo = status_.session;
     if (abort_ && abortSession_ == status_.session) {
         r.type = SH01B_REPLY_ABORT;
+    } else if (codePending_) {
+        r.type = SH01B_REPLY_CODE;
+        r.session_echo = codeSession_;
+        for (size_t i = 0; i < SH01B_CODE_LEN; ++i)
+            r.code[i] = code_[i];
+        r.image_len = image_.len;
+        r.image_crc = image_.crc;
+        r.image_major = image_.major;
+        r.image_minor = image_.minor;
     } else if (status_.state == SH01B_STATE_RECEIVING && image_.data != nullptr) {
         r.type = SH01B_REPLY_DATA;
         r.offset = status_.want_offset;
@@ -176,23 +197,6 @@ void DryerUpdate::replyFrame(uint8_t out[SH01B_REPLY_LEN]) const {
         r.type = SH01B_REPLY_NONE;
     }
     sh01b_reply_pack(&r, out);
-}
-
-bool DryerUpdate::takeOnce(uint8_t out[SH01B_REPLY_LEN]) {
-    if (!codePending_)
-        return false;
-    codePending_ = false;
-    sh01b_reply_t r{};
-    r.type = SH01B_REPLY_CODE;
-    r.session_echo = codeSession_;
-    for (size_t i = 0; i < SH01B_CODE_LEN; ++i)
-        r.code[i] = code_[i];
-    r.image_len = image_.len;
-    r.image_crc = image_.crc;
-    r.image_major = image_.major;
-    r.image_minor = image_.minor;
-    sh01b_reply_pack(&r, out);
-    return true;
 }
 
 void DryerUpdate::describe(char *out, size_t size) const {

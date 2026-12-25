@@ -34,8 +34,6 @@ public:
     bool receive(RxFrame &frame, TickType_t wait);
     // The frame the dryer gets on every read from now on.
     void setFrame(const TxFrame &frame);
-    // A frame the dryer gets on its next read only; later reads get setFrame()'s.
-    void sendOnce(const TxFrame &frame);
     // Releases SCL if we have held it for about a millisecond. Call often.
     void releaseStuckClock();
 
@@ -47,7 +45,6 @@ private:
     QueueHandle_t queue_{nullptr};
     int scl_{-1};
     TxFrame frame_;  // guarded by frameMux_
-    TxFrame once_;   // len 0 = none; guarded by frameMux_
     portMUX_TYPE frameMux_ = portMUX_INITIALIZER_UNLOCKED;
 };
 

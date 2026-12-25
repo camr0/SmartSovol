@@ -4,7 +4,6 @@
 #pragma once
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
-#include "esphome/components/button/button.h"
 #include "esphome/components/number/number.h"
 #include "esphome/components/select/select.h"
 #include "esphome/components/sensor/sensor.h"
@@ -62,12 +61,6 @@ protected:
     ESPPreferenceObject pref_;
 };
 
-// "Cancel dryer update".
-class CancelUpdateButton : public button::Button, public Parented<SmartSovol> {
-protected:
-    void press_action() override;
-};
-
 // "Dryer firmware": installed = the dryer's running firmware, latest = the
 // bundled image. Install starts the update; DryerUpdate stays the state.
 class DryerFirmwareUpdate : public update::UpdateEntity, public Parented<SmartSovol> {
@@ -98,7 +91,6 @@ public:
     void set_drying(bool on);
     void set_live(uint8_t op, float value);
     void start_update();
-    void cancel_update();
 
     // Without an image (no dryer_firmware_file) the update entities don't exist.
     void set_dryer_image(const uint8_t *data, uint16_t len, uint32_t crc, uint8_t major, uint8_t minor) {

@@ -337,29 +337,7 @@ static void test_contact_lost_mid_transfer() {
     }
 }
 
-static void test_cancel() {
-    // Mid-transfer: ABORT until the bootloader reports it.
-    Rig rig;
-    rig.dryerReboots();
-    rig.exchanges(2);
-    rig.holdM();
-    rig.exchanges(20);
-    rig.update.cancel(rig.now);
-    rig.exchanges(3);
-    TEST_ASSERT_EQUAL_UINT8(SH01B_STATE_FAILED, rig.boot.status.state);
-    TEST_ASSERT_EQUAL_UINT8(SH01B_FAIL_ABORTED, rig.boot.status.detail);
-    TEST_ASSERT_EQUAL_STRING("failed: cancelled", rig.text());
-
-    // Before the bootloader shows up: its session gets ABORT when it does.
-    Rig early;
-    early.request();
-    early.update.cancel(early.now);
-    TEST_ASSERT_EQUAL_STRING("failed: cancelled", early.text());
-    early.dryerReboots();
-    early.exchanges(3);
-    TEST_ASSERT_EQUAL_UINT8(SH01B_STATE_FAILED, early.boot.status.state);
-    TEST_ASSERT_EQUAL_UINT8(SH01B_FAIL_ABORTED, early.boot.status.detail);
-
+static void test_power_key_cancels() {
     // The power key at the dryer: back to the old app.
     Rig atDryer;
     atDryer.request();
@@ -399,7 +377,7 @@ int main() {
     RUN_TEST(test_bootloader_failures_in_words);
     RUN_TEST(test_request_outcomes);
     RUN_TEST(test_contact_lost_mid_transfer);
-    RUN_TEST(test_cancel);
+    RUN_TEST(test_power_key_cancels);
     RUN_TEST(test_other_bootloader_version_fails_clearly);
     return UNITY_END();
 }

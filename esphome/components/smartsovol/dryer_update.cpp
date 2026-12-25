@@ -13,7 +13,6 @@ const char *failureText(UpdateFailure f) {
         case UpdateFailure::Busy: return "refused: another command is pending";
         case UpdateFailure::NoBootloader: return "failed: dryer did not enter update mode";
         case UpdateFailure::LostDryer: return "failed: lost contact with the dryer";
-        case UpdateFailure::Cancelled: return "failed: cancelled";
         case UpdateFailure::Incompatible: return "failed: dryer bootloader is another version, reflash it over USB";
         case UpdateFailure::Timeout: return "failed: timed out";
         case UpdateFailure::Header: return "failed: dryer rejected the image";
@@ -55,21 +54,8 @@ void DryerUpdate::start(DryerLink &link, uint32_t now) {
     }
     requestId_ = link.last().id;
     startMs_ = now;
-    abort_ = false;
     phase_ = UpdatePhase::Requested;
     failure_ = UpdateFailure::None;
-}
-
-void DryerUpdate::cancel(uint32_t now) {
-    if (present(now) && (phase_ == UpdatePhase::WaitConfirm || phase_ == UpdatePhase::Sending)) {
-        abort_ = true;
-        abortSession_ = status_.session;
-    } else if (phase_ == UpdatePhase::Requested || phase_ == UpdatePhase::WaitDryer) {
-        // The dryer may still reboot into the bootloader: abort that session.
-        abort_ = true;
-        abortSession_ = 0;
-        fail(UpdateFailure::Cancelled);
-    }
 }
 
 bool DryerUpdate::receive(const uint8_t *data, size_t len, uint32_t now) {
@@ -83,13 +69,6 @@ bool DryerUpdate::receive(const uint8_t *data, size_t len, uint32_t now) {
     }
     if (!sh01b_status_unpack(data, &s) || s.session == 0)
         return false;
-    if (!present_ || s.session != status_.session) {
-        // A new bootloader entry. A cancel made while waiting for it applies.
-        if (abort_ && abortSession_ == 0)
-            abortSession_ = s.session;
-        else
-            abort_ = false;
-    }
     status_ = s;
     present_ = true;
     lastRxMs_ = now;
@@ -100,11 +79,9 @@ bool DryerUpdate::receive(const uint8_t *data, size_t len, uint32_t now) {
         case SH01B_STATE_RECEIVING: phase_ = UpdatePhase::Sending; break;
         case SH01B_STATE_DONE:
             phase_ = UpdatePhase::Done;
-            abort_ = false;
             break;
         case SH01B_STATE_FAILED:
             fail(bootFailure(s.detail));
-            abort_ = false;
             break;
         default: break;  // a newer bootloader's state: keep the last phase
     }
@@ -118,13 +95,12 @@ bool DryerUpdate::receive(const uint8_t *data, size_t len, uint32_t now) {
     // instead of every other one.
     const bool ahead = dataLoaded_ && dataOffset_ == s.want_offset;
     dataOffset_ = static_cast<uint16_t>(ahead ? s.want_offset + SH01B_CHUNK : s.want_offset);
-    dataLoaded_ = s.state == SH01B_STATE_RECEIVING && image_.data != nullptr && !(abort_ && abortSession_ == s.session);
+    dataLoaded_ = s.state == SH01B_STATE_RECEIVING && image_.data != nullptr;
     return true;
 }
 
 void DryerUpdate::lose() {
     present_ = false;
-    abort_ = false;
     if (phase_ == UpdatePhase::WaitConfirm || phase_ == UpdatePhase::Sending) {
         lostSending_ = phase_ == UpdatePhase::Sending;
         fail(UpdateFailure::LostDryer);
@@ -156,19 +132,14 @@ void DryerUpdate::tick(const DryerLink &link, uint32_t now) {
             fail(ackFailure(o));
     }
     const bool waiting = phase_ == UpdatePhase::Requested || phase_ == UpdatePhase::WaitDryer;
-    if ((waiting || (abort_ && abortSession_ == 0)) && now - startMs_ >= kEnterTimeoutMs) {
-        abort_ = false;
-        if (waiting)
-            fail(UpdateFailure::NoBootloader);
-    }
+    if (waiting && now - startMs_ >= kEnterTimeoutMs)
+        fail(UpdateFailure::NoBootloader);
 }
 
 void DryerUpdate::replyFrame(uint8_t out[SH01B_REPLY_LEN]) const {
     sh01b_reply_t r{};
     r.session_echo = status_.session;
-    if (abort_ && abortSession_ == status_.session) {
-        r.type = SH01B_REPLY_ABORT;
-    } else if (status_.state == SH01B_STATE_WAIT_CONFIRM && image_.data != nullptr) {
+    if (status_.state == SH01B_STATE_WAIT_CONFIRM && image_.data != nullptr) {
         r.type = SH01B_REPLY_HEADER;
         r.image_len = image_.len;
         r.image_crc = image_.crc;

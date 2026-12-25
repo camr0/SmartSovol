@@ -12,7 +12,6 @@ import esphome.codegen as cg
 from esphome import external_files, pins
 from esphome.components import (
     binary_sensor,
-    button,
     esp32,
     number,
     select,
@@ -44,7 +43,6 @@ import esphome.final_validate as fv
 
 AUTO_LOAD = [
     "binary_sensor",
-    "button",
     "number",
     "select",
     "sensor",
@@ -74,7 +72,6 @@ DryingSwitch = ns.class_("DryingSwitch", switch.Switch)
 LiveNumber = ns.class_("LiveNumber", number.Number)
 ProfileNumber = ns.class_("ProfileNumber", number.Number)
 ProfileSelect = ns.class_("ProfileSelect", select.Select)
-CancelUpdateButton = ns.class_("CancelUpdateButton", button.Button)
 DryerFirmwareUpdate = ns.class_("DryerFirmwareUpdate", update.UpdateEntity)
 op = cg.global_ns.enum("sh01r_op_t")
 
@@ -190,10 +187,18 @@ def _schema():
             "Drying",
             switch.switch_schema(DryingSwitch, default_restore_mode="DISABLED", icon="mdi:tumble-dryer"),
         ),
-        **_entity("start_duration", "Start duration", select.select_schema(ProfileSelect)),
+        **_entity(
+            "start_duration",
+            "Start duration",
+            select.select_schema(ProfileSelect, entity_category=ENTITY_CATEGORY_CONFIG),
+        ),
     }
     for key, (name, *_, unit) in PROFILE_NUMBERS.items():
-        schema |= _entity(key, name, number.number_schema(ProfileNumber, unit_of_measurement=unit))
+        schema |= _entity(
+            key,
+            name,
+            number.number_schema(ProfileNumber, unit_of_measurement=unit, entity_category=ENTITY_CATEGORY_CONFIG),
+        )
     for key, (name, _, _, _, unit, _) in LIVE_NUMBERS.items():
         schema |= _entity(key, name, number.number_schema(LiveNumber, unit_of_measurement=unit))
     for key, (name, options) in SENSORS.items():
@@ -215,11 +220,6 @@ def _schema():
         "Dryer update",
         text_sensor.text_sensor_schema(icon="mdi:update", entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
         **{CONF_DISABLED_BY_DEFAULT: True},
-    )
-    schema |= _entity(
-        "cancel_dryer_update",
-        "Cancel dryer update",
-        button.button_schema(CancelUpdateButton, icon="mdi:update", entity_category=ENTITY_CATEGORY_CONFIG),
     )
     return cv.Schema(schema).extend(cv.COMPONENT_SCHEMA)
 
@@ -290,5 +290,3 @@ async def _update_to_code(var, config):
     cg.add(var.set_dryer_firmware_update(firmware))
     status = await text_sensor.new_text_sensor(config["dryer_update"])
     cg.add(var.set_dryer_update_text_sensor(status))
-    cancel = await button.new_button(config["cancel_dryer_update"])
-    await cg.register_parented(cancel, var)

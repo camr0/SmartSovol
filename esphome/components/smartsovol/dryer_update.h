@@ -45,7 +45,6 @@ enum class UpdateFailure : uint8_t {
     NoBootloader, // acked, but no bootloader frame came
     // While the bootloader runs.
     LostDryer,    // its frames stopped before DONE or FAILED
-    Cancelled,    // cancelled before the bootloader showed up
     Incompatible, // a bootloader of another protocol version: reflash it over USB
     // Reported by the bootloader (sh01b_fail_t).
     Timeout,
@@ -70,8 +69,6 @@ public:
 
     // Starts an update ("Dryer firmware" install): sends ENTER_UPDATE through link.
     void start(DryerLink &link, uint32_t now);
-    // Ends the update: ABORT to the bootloader, or stop waiting for it.
-    void cancel(uint32_t now);
 
     // A frame with magic SH01B_STATUS_MAGIC. False if malformed (ignored) or
     // from a bootloader of another protocol version (fails as Incompatible).
@@ -88,7 +85,7 @@ public:
     bool busy(uint32_t now) const {
         return present(now) || phase_ == UpdatePhase::Requested || phase_ == UpdatePhase::WaitDryer;
     }
-    // The reply for the bootloader's reads: ABORT, HEADER, DATA or NONE. HEADER
+    // The reply for the bootloader's reads: HEADER, DATA or NONE. HEADER
     // offers the image while the bootloader waits for M; DATA carries the chunk
     // the bootloader will want when it reads it (see receive).
     void replyFrame(uint8_t out[SH01B_REPLY_LEN]) const;
@@ -114,9 +111,6 @@ private:
     uint32_t lastRxMs_ = 0;
     uint32_t startMs_ = 0;
     uint32_t requestId_ = 0;  // DryerLink id of our ENTER_UPDATE
-    // ABORT for abortSession_; 0 = the next session that shows up.
-    bool abort_ = false;
-    uint16_t abortSession_ = 0;
     // The DATA reply loaded after the last status, if any, and its offset.
     bool dataLoaded_ = false;
     uint16_t dataOffset_ = 0;

@@ -50,11 +50,12 @@ protected:
 class ProfileSelect : public select::Select {
 public:
     void restore(const char *fallback);
-    // Options read "<hours> h".
-    uint16_t minutes() const;
+    // Options read "<hours> h". The hours are what is stored, not the option index.
+    uint16_t minutes() const { return hours_() * 60; }
 
 protected:
     void control(size_t index) override;
+    uint8_t hours_() const;
     ESPPreferenceObject pref_;
 };
 

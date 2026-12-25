@@ -40,7 +40,9 @@ void LiveNumber::control(float value) { this->parent_->set_live(this->op_, value
 void ProfileNumber::restore(float fallback) {
     this->pref_ = this->make_entity_preference<float>();
     float value;
-    if (!this->pref_.load(&value))
+    // Written so that NaN is rejected too.
+    if (!this->pref_.load(&value) ||
+        !(value >= this->traits.get_min_value() && value <= this->traits.get_max_value()))
         value = fallback;
     this->publish_state(value);
 }
@@ -52,20 +54,22 @@ void ProfileNumber::control(float value) {
 
 void ProfileSelect::restore(const char *fallback) {
     this->pref_ = this->make_entity_preference<uint8_t>();
-    uint8_t index;
-    if (!this->pref_.load(&index) || !this->has_index(index))
-        index = static_cast<uint8_t>(this->index_of(fallback).value_or(0));
-    this->publish_state(static_cast<size_t>(index));
+    uint8_t hours;
+    optional<size_t> index;
+    if (this->pref_.load(&hours)) {
+        char option[8];
+        snprintf(option, sizeof option, "%u h", hours);
+        index = this->index_of(option);
+    }
+    this->publish_state(index.value_or(this->index_of(fallback).value_or(0)));
 }
 
-uint16_t ProfileSelect::minutes() const {
-    return static_cast<uint16_t>(atoi(this->current_option().c_str()) * 60);
-}
+uint8_t ProfileSelect::hours_() const { return static_cast<uint8_t>(atoi(this->current_option().c_str())); }
 
 void ProfileSelect::control(size_t index) {
     this->publish_state(index);
-    const auto stored = static_cast<uint8_t>(index);
-    this->pref_.save(&stored);
+    const uint8_t hours = this->hours_();
+    this->pref_.save(&hours);
 }
 
 void SmartSovol::setup() {

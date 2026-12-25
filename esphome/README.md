@@ -32,7 +32,7 @@ and power the ESP32 separately:
 
 | Board | `board` | `sda_pin` | `scl_pin` |
 |---|---|---|---|
-| ESP32-C3 Super Mini (default) | `esp32-c3-devkitm-1` | GPIO6 | GPIO7 |
+| ESP32-C3 Super Mini (default) | `esp32-c3-devkitm-1` | GPIO0 | GPIO1 |
 | classic ESP32 devkit | `esp32dev` | GPIO21 | GPIO22 |
 | ESP32-S3 devkit | `esp32-s3-devkitc-1` | GPIO8 | GPIO9 |
 
@@ -64,8 +64,8 @@ The component takes only the two pins:
 
 ```yaml
 smartsovol:
-  sda: GPIO6
-  scl: GPIO7
+  sda: GPIO0
+  scl: GPIO1
 ```
 
 It creates every entity itself. It uses I2C controller 0 as a slave, so it can't

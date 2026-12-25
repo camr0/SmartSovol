@@ -8,8 +8,8 @@
 #   ESP32-S3 devkit: board esp32-s3-devkitc-1, sda_pin GPIO8,  scl_pin GPIO9
 substitutions:
   board: esp32-c3-devkitm-1 # ESP32-C3 Super Mini
-  sda_pin: GPIO6
-  scl_pin: GPIO7
+  sda_pin: GPIO0 # same header row as 5V and GND
+  scl_pin: GPIO1
 
 esphome:
   name: smartsovol

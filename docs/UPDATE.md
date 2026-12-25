@@ -177,9 +177,11 @@ and while receiving (the old app is already erased), they are ignored.
   sensor for the running version). Without the option the update entities
   don't exist. Updating the bridge over Wi-Fi therefore delivers the
   matching dryer firmware.
-- Entities: update **Dryer firmware**; button **Cancel dryer update**; text sensor **Dryer update** (status). Cancel sends
-  `ABORT` to the bootloader, or, if it has not shown up yet, to the session
-  that does.
+- Entities: update **Dryer firmware**; text sensor **Dryer update** (status).
+  The bridge has no cancel: the power key at the dryer or the 2-minute
+  approval timeout ends an update before M is held, and once flashing starts
+  stopping would only leave the dryer in its bootloader. The bootloader still
+  accepts `ABORT`; this bridge never sends it.
 - The update entity only maps `DryerUpdate`, which stays the one state
   machine. Installed version: the app's status (the bundled version between
   DONE and the new app's first status). Latest: the bundled image. Installing
@@ -195,7 +197,7 @@ and while receiving (the old app is already erased), they are ignored.
 - The bridge recognises bootloader frames by magic `0xB0` and answers them with
   reply frames; normal status frames (`0xD5`) resume when the app runs.
 - While the bootloader waits (WAIT_CONFIRM) the reply is `HEADER`; while it
-  receives, `DATA`; after a cancel, `ABORT`; otherwise `NONE`.
+  receives, `DATA`; otherwise `NONE`.
 - If contact is lost while sending and the app comes back reporting the bundled
   version, the bridge reports "done"; any other version keeps "lost contact".
 - Boot protocol 2 (bootloader 2.0) replaced protocol 1's typed code with the

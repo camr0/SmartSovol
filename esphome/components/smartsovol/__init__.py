@@ -12,7 +12,6 @@ import esphome.codegen as cg
 from esphome import external_files, pins
 from esphome.components import (
     binary_sensor,
-    button,
     esp32,
     number,
     select,
@@ -44,7 +43,6 @@ import esphome.final_validate as fv
 
 AUTO_LOAD = [
     "binary_sensor",
-    "button",
     "number",
     "select",
     "sensor",
@@ -74,7 +72,6 @@ DryingSwitch = ns.class_("DryingSwitch", switch.Switch)
 LiveNumber = ns.class_("LiveNumber", number.Number)
 ProfileNumber = ns.class_("ProfileNumber", number.Number)
 ProfileSelect = ns.class_("ProfileSelect", select.Select)
-CancelUpdateButton = ns.class_("CancelUpdateButton", button.Button)
 DryerFirmwareUpdate = ns.class_("DryerFirmwareUpdate", update.UpdateEntity)
 op = cg.global_ns.enum("sh01r_op_t")
 
@@ -224,11 +221,6 @@ def _schema():
         text_sensor.text_sensor_schema(icon="mdi:update", entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
         **{CONF_DISABLED_BY_DEFAULT: True},
     )
-    schema |= _entity(
-        "cancel_dryer_update",
-        "Cancel dryer update",
-        button.button_schema(CancelUpdateButton, icon="mdi:update", entity_category=ENTITY_CATEGORY_CONFIG),
-    )
     return cv.Schema(schema).extend(cv.COMPONENT_SCHEMA)
 
 
@@ -298,5 +290,3 @@ async def _update_to_code(var, config):
     cg.add(var.set_dryer_firmware_update(firmware))
     status = await text_sensor.new_text_sensor(config["dryer_update"])
     cg.add(var.set_dryer_update_text_sensor(status))
-    cancel = await button.new_button(config["cancel_dryer_update"])
-    await cg.register_parented(cancel, var)

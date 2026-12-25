@@ -218,7 +218,6 @@ meanwhile. The new release may bring new dryer firmware, which shows up as the
 | Dryer online, Heater, Fan running | binary sensor | |
 | Dryer firmware | text sensor | `<major>.<minor>` |
 | Dryer firmware | update | installed = the dryer's firmware, latest = the one this bridge carries. Unknown until the bridge has heard the dryer. Install always asks the dryer, and a refusal shows in its notes and in `Dryer update`; see below. Only with `dryer_firmware_file`, like the two below |
-| Cancel dryer update | button | under *Configuration* |
 | Dryer update | text sensor | progress, see below. Under *Diagnostic*, disabled by default: the update's notes and progress bar show the same |
 
 The dryer is **offline** after 10 s without a status frame. Values then become
@@ -290,10 +289,10 @@ otherwise it stays in its bootloader and shows `UPd?` again, so an update can
 be retried at any time by holding M; the power key does nothing then, since
 there is no firmware to return to.
 
-**Cancel dryer update** ends an update at any point, also while the dryer is
-still restarting into its bootloader. Before M is held the dryer keeps its
-old firmware; while flashing, the old firmware is already erased and the dryer
-waits in its bootloader, showing `UPd?`. While the dryer is in its bootloader, the other commands
+Nothing cancels an update from Home Assistant. Before M is held, the power
+key at the dryer cancels it, and so does leaving the prompt alone for 2
+minutes; the dryer keeps its old firmware. Once flashing starts the old
+firmware is already erased, so there is nothing to go back to. While the dryer is in its bootloader, the other commands
 are refused with `updating` and its readings are unknown.
 
 If the bridge restarts mid-update, it picks up where the dryer is: it offers
@@ -340,8 +339,6 @@ addressed by **name**, case-sensitive, with spaces as `%20`.
 | `/number/Fan%20speed/set?value=70` |
 | `/number/Remaining%20time/set?value=90` |
 | `/update/Dryer%20firmware/install` (only when an update is available) |
-| `/text/Dryer%20update%20code/set?value=1234` |
-| `/button/Cancel%20dryer%20update/press` |
 
 ```sh
 H=http://smartsovol.local

@@ -33,7 +33,6 @@ void DryingSwitch::write_state(bool state) { this->parent_->set_drying(state); }
 
 void LiveNumber::control(float value) { this->parent_->set_live(this->op_, value); }
 
-void CancelUpdateButton::press_action() { this->parent_->cancel_update(); }
 
 void DryerFirmwareUpdate::set_latest(uint8_t major, uint8_t minor) {
     char version[8];
@@ -209,11 +208,6 @@ void SmartSovol::send_(uint8_t op, uint8_t temp_c, uint16_t minutes, uint8_t fan
 void SmartSovol::start_update() {
     LockGuard lock(this->mutex_);
     this->update_.start(this->link_, millis());
-}
-
-void SmartSovol::cancel_update() {
-    LockGuard lock(this->mutex_);
-    this->update_.cancel(millis());
 }
 
 void SmartSovol::loop() {

@@ -51,6 +51,8 @@ Copy [`smartsovol.cfg`](smartsovol.cfg) into `~/printer_data/config/` and add `[
 
 A macro does not wait for the dryer. The answer arrives in the console a moment later, and a refused command does not stop a running print.
 
+The console results assume that nobody else (Home Assistant, the web page) sends a dryer command or edits the Start settings at the same moment.
+
 The power menu's "on" starts a cycle with the Start temperature, duration and fan the bridge currently holds (the last `DRY_START` values, or what was set on its web page). The toggle shows the dryer's real state about 3 seconds after you press it.
 
 Test without Klipper:

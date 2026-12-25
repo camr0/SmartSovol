@@ -1,6 +1,6 @@
 /*
  * SH01 remote-control link: HC32F005 (I2C master) <-> ESP32 bridge (I2C slave).
- * Shared by firmware/hc32 (C11, freestanding) and esp32/ (C++). Pure C, no libc.
+ * Shared by firmware/hc32 (C11, freestanding) and esphome/components/smartsovol (C++). Pure C, no libc.
  * Spec: docs/PROTOCOL.md. Changing a layout means bumping SH01R_PROTO_VERSION.
  */
 #ifndef SH01_REMOTE_H

@@ -11,6 +11,8 @@
 
 ## Board pin map (G24_V2.1 / HC32F005C6PA, TSSOP20)
 
+The silkscreen reads **GZJ_V2.1 20210128**; upstream docs call it G24_V2.1. Same board (confirmed on a real unit, Dec 2026).
+
 From `third_party/Sovol_SH01mod/docs/HARDWARE_RU.md`, cross-checked there against schematic v1.3.
 Verify against your own board revision before flashing.
 

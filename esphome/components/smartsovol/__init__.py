@@ -20,6 +20,7 @@ from esphome.components import (
     switch,
     text,
     text_sensor,
+    update,
 )
 import esphome.config_validation as cv
 from esphome.const import (
@@ -49,6 +50,7 @@ AUTO_LOAD = [
     "switch",
     "text",
     "text_sensor",
+    "update",
 ]
 
 # sh01_remote.h is shared with the HC32 firmware and stays at the repo root.
@@ -71,7 +73,8 @@ DryingSwitch = ns.class_("DryingSwitch", switch.Switch)
 LiveNumber = ns.class_("LiveNumber", number.Number)
 ProfileNumber = ns.class_("ProfileNumber", number.Number)
 ProfileSelect = ns.class_("ProfileSelect", select.Select)
-UpdateButton = ns.class_("UpdateButton", button.Button)
+CancelUpdateButton = ns.class_("CancelUpdateButton", button.Button)
+DryerFirmwareUpdate = ns.class_("DryerFirmwareUpdate", update.UpdateEntity)
 UpdateCodeText = ns.class_("UpdateCodeText", text.Text)
 op = cg.global_ns.enum("sh01r_op_t")
 
@@ -127,19 +130,6 @@ TEXT_SENSORS = {
     "dryer_firmware": ("Dryer firmware", dict(entity_category=ENTITY_CATEGORY_DIAGNOSTIC)),
 }
 
-# Created only with dryer_firmware_file. key: (name, schema options)
-UPDATE_TEXT_SENSORS = {
-    "dryer_update": ("Dryer update", dict(icon="mdi:update")),
-    "bundled_dryer_firmware": (
-        "Bundled dryer firmware",
-        dict(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
-    ),
-}
-# key: (name, cancels)
-UPDATE_BUTTONS = {
-    "update_dryer_firmware": ("Update dryer firmware", False),
-    "cancel_dryer_update": ("Cancel dryer update", True),
-}
 
 
 def load_dryer_image(path):
@@ -198,10 +188,20 @@ def _schema():
         schema |= _entity(key, name, sensor.sensor_schema(**options))
     for key, (name, device_class) in BINARY_SENSORS.items():
         schema |= _entity(key, name, binary_sensor.binary_sensor_schema(device_class=device_class))
-    for key, (name, options) in (TEXT_SENSORS | UPDATE_TEXT_SENSORS).items():
+    for key, (name, options) in TEXT_SENSORS.items():
         schema |= _entity(key, name, text_sensor.text_sensor_schema(**options))
-    for key, (name, _) in UPDATE_BUTTONS.items():
-        schema |= _entity(key, name, button.button_schema(UpdateButton, icon="mdi:update"))
+    # The update entities below exist only with dryer_firmware_file.
+    schema |= _entity(
+        "dryer_firmware_update",
+        "Dryer firmware",
+        update.update_schema(DryerFirmwareUpdate, device_class="firmware"),
+    )
+    schema |= _entity("dryer_update", "Dryer update", text_sensor.text_sensor_schema(icon="mdi:update"))
+    schema |= _entity(
+        "cancel_dryer_update",
+        "Cancel dryer update",
+        button.button_schema(CancelUpdateButton, icon="mdi:update"),
+    )
     schema |= _entity(
         "dryer_update_code",
         "Dryer update code",
@@ -271,13 +271,13 @@ async def _update_to_code(var, config):
     image = cg.progmem_array(config[CONF_IMAGE_ID], list(data))
     cg.add(var.set_dryer_image(image, len(data), crc, major, minor))
 
-    for key in UPDATE_TEXT_SENSORS:
-        entity = await text_sensor.new_text_sensor(config[key])
-        cg.add(getattr(var, f"set_{key}_text_sensor")(entity))
-    for key, (_, cancels) in UPDATE_BUTTONS.items():
-        entity = await button.new_button(config[key])
-        await cg.register_parented(entity, var)
-        cg.add(entity.set_cancel(cancels))
+    firmware = await update.new_update(config["dryer_firmware_update"])
+    await cg.register_parented(firmware, var)
+    cg.add(var.set_dryer_firmware_update(firmware))
+    status = await text_sensor.new_text_sensor(config["dryer_update"])
+    cg.add(var.set_dryer_update_text_sensor(status))
+    cancel = await button.new_button(config["cancel_dryer_update"])
+    await cg.register_parented(cancel, var)
     # Empty is allowed: the entity clears itself after each code.
     code = await text.new_text(
         config["dryer_update_code"], min_length=0, max_length=4, pattern="[0-9]{4}"

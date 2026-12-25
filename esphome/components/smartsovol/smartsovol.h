@@ -11,6 +11,7 @@
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/text/text.h"
 #include "esphome/components/text_sensor/text_sensor.h"
+#include "esphome/components/update/update_entity.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
@@ -62,14 +63,21 @@ protected:
     ESPPreferenceObject pref_;
 };
 
-// "Update dryer firmware" and "Cancel dryer update".
-class UpdateButton : public button::Button, public Parented<SmartSovol> {
-public:
-    void set_cancel(bool cancel) { cancel_ = cancel; }
-
+// "Cancel dryer update".
+class CancelUpdateButton : public button::Button, public Parented<SmartSovol> {
 protected:
     void press_action() override;
-    bool cancel_{false};
+};
+
+// "Dryer firmware": installed = the dryer's running firmware, latest = the
+// bundled image. Install starts the update; DryerUpdate stays the state.
+class DryerFirmwareUpdate : public update::UpdateEntity, public Parented<SmartSovol> {
+public:
+    void set_latest(uint8_t major, uint8_t minor);
+    // installed: "" if unknown. status: the "Dryer update" text, "" before any update.
+    void follow(const char *installed, bool active, int progress, const char *status);
+    void perform(bool force) override;
+    void check() override {}
 };
 
 // "Dryer update code": the code the dryer shows.
@@ -109,7 +117,6 @@ public:
     SUB_TEXT_SENSOR(last_command)
     SUB_TEXT_SENSOR(dryer_firmware)
     SUB_TEXT_SENSOR(dryer_update)
-    SUB_TEXT_SENSOR(bundled_dryer_firmware)
     SUB_SENSOR(chamber_temperature)
     SUB_SENSOR(humidity)
     SUB_SENSOR(total_time)
@@ -122,6 +129,7 @@ public:
     void set_start_temperature_number(ProfileNumber *number) { start_temperature_ = number; }
     void set_start_fan_number(ProfileNumber *number) { start_fan_ = number; }
     void set_start_duration_select(ProfileSelect *select) { start_duration_ = select; }
+    void set_dryer_firmware_update(DryerFirmwareUpdate *update) { dryer_firmware_update_ = update; }
 
 protected:
     static void linkTask(void *arg);
@@ -130,6 +138,7 @@ protected:
     ProfileNumber *start_temperature_{nullptr};
     ProfileNumber *start_fan_{nullptr};
     ProfileSelect *start_duration_{nullptr};
+    DryerFirmwareUpdate *dryer_firmware_update_{nullptr};
     int sda_{-1};
     int scl_{-1};
     DryerBus bus_;  // link task only

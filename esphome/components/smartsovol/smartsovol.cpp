@@ -33,10 +33,48 @@ void DryingSwitch::write_state(bool state) { this->parent_->set_drying(state); }
 
 void LiveNumber::control(float value) { this->parent_->set_live(this->op_, value); }
 
-void UpdateButton::press_action() {
-    if (this->cancel_)
-        this->parent_->cancel_update();
+void CancelUpdateButton::press_action() { this->parent_->cancel_update(); }
+
+// Short: Home Assistant keeps 255 characters, and the status is appended.
+static const char *const UPDATE_SUMMARY = "Stop drying first. The dryer restarts and shows a 4-digit code: "
+                                          "type it into \"Dryer update code\".";
+
+void DryerFirmwareUpdate::set_latest(uint8_t major, uint8_t minor) {
+    char version[8];
+    snprintf(version, sizeof version, "%u.%u", major, minor);
+    this->update_info_.latest_version = version;
+    this->update_info_.title = "SmartSovol dryer firmware";
+    this->update_info_.summary = UPDATE_SUMMARY;
+}
+
+void DryerFirmwareUpdate::follow(const char *installed, bool active, int progress, const char *status) {
+    update::UpdateState state;
+    if (active)
+        state = update::UPDATE_STATE_INSTALLING;
+    else if (installed[0] == '\0')
+        state = update::UPDATE_STATE_UNKNOWN;
+    else if (this->update_info_.latest_version == installed)
+        state = update::UPDATE_STATE_NO_UPDATE;
     else
+        state = update::UPDATE_STATE_AVAILABLE;
+    std::string summary = UPDATE_SUMMARY;
+    if (status[0] != '\0')
+        summary.append("\n\nDryer update: ").append(status);
+    const bool has_progress = progress >= 0;
+    if (state == this->state_ && this->update_info_.current_version == installed &&
+        this->update_info_.has_progress == has_progress && (!has_progress || this->update_info_.progress == progress) &&
+        this->update_info_.summary == summary)
+        return;
+    this->state_ = state;
+    this->update_info_.current_version = installed;
+    this->update_info_.has_progress = has_progress;
+    this->update_info_.progress = has_progress ? progress : 0;
+    this->update_info_.summary = std::move(summary);
+    this->publish_state();
+}
+
+void DryerFirmwareUpdate::perform(bool force) {
+    if (force || this->state_ == update::UPDATE_STATE_AVAILABLE)
         this->parent_->start_update();
 }
 
@@ -85,11 +123,8 @@ void SmartSovol::setup() {
     this->start_temperature_->restore(50);
     this->start_duration_->restore("6 h");
     this->start_fan_->restore(100);
-    if (this->bundled_dryer_firmware_text_sensor_ != nullptr) {
-        char version[8];
-        snprintf(version, sizeof version, "%u.%u", this->update_.image().major, this->update_.image().minor);
-        this->bundled_dryer_firmware_text_sensor_->publish_state(version);
-    }
+    if (this->dryer_firmware_update_ != nullptr)
+        this->dryer_firmware_update_->set_latest(this->update_.image().major, this->update_.image().minor);
     // Its own task, so the dryer keeps being answered while the main loop is
     // busy with Wi-Fi, OTA or HTTP.
     if (xTaskCreate(linkTask, "smartsovol", 4096, this, 5, nullptr) != pdPASS)
@@ -193,9 +228,11 @@ void SmartSovol::submit_update_code(const std::string &code) {
 }
 
 void SmartSovol::loop() {
-    bool online, updating, has_status;
+    bool online, updating, has_status, update_active, update_idle;
+    int update_progress;
     sh01r_status_t s;
     char update_text[80];
+    char installed[8] = "";  // dryer firmware, "" if unknown
     {
         LockGuard lock(this->mutex_);
         const uint32_t now = millis();
@@ -208,6 +245,15 @@ void SmartSovol::loop() {
         s = this->link_.status();
         this->log_.follow(this->link_.last());
         this->update_.describe(update_text, sizeof update_text);
+        update_active = this->update_.active();
+        update_idle = this->update_.phase() == UpdatePhase::Idle;
+        update_progress = this->update_.progress();
+        // Between DONE and the new app's first status, the last status is the old app's.
+        const FirmwareImage &image = this->update_.image();
+        if (!online && this->update_.phase() == UpdatePhase::Done)
+            snprintf(installed, sizeof installed, "%u.%u", image.major, image.minor);
+        else if (has_status)
+            snprintf(installed, sizeof installed, "%u.%u", s.fw_major, s.fw_minor);
     }
 
     char text[40];
@@ -216,6 +262,8 @@ void SmartSovol::loop() {
         publish(this->last_command_text_sensor_, text);
     if (this->dryer_update_text_sensor_ != nullptr)
         publish(this->dryer_update_text_sensor_, update_text);
+    if (this->dryer_firmware_update_ != nullptr)
+        this->dryer_firmware_update_->follow(installed, update_active, update_progress, update_idle ? "" : update_text);
     this->dryer_online_binary_sensor_->publish_state(online || updating);
     publish(this->state_text_sensor_, updating ? "updating" : stateName(online, s.state));
     if (!has_status)

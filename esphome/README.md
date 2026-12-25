@@ -118,11 +118,10 @@ it and enter `api_encryption_key`. No MQTT broker is needed.
 | Total time, Error code, Plate NTC | sensor | minutes; E-code; raw ADC mean |
 | Dryer online, Heater, Fan running | binary sensor | |
 | Dryer firmware | text sensor | `<major>.<minor>` |
-| Update dryer firmware | button | starts an update, see below. Only with `dryer_firmware_file` |
+| Dryer firmware | update | installed = the dryer's firmware, latest = the one this bridge carries. Install starts an update, see below. Only with `dryer_firmware_file`, like the three below |
 | Dryer update code | text | the 4-digit code the dryer shows |
 | Cancel dryer update | button | |
 | Dryer update | text sensor | progress, see below |
-| Bundled dryer firmware | text sensor | `<major>.<minor>` this bridge would install |
 
 The dryer is **offline** after 10 s without a status frame. Values then become
 unknown, but `Drying` keeps its last state: losing the link doesn't stop a cycle.
@@ -157,13 +156,15 @@ The text is empty until the first attempt.
 
 ## Dryer firmware updates
 
-The bridge carries one HC32 application build (`Bundled dryer firmware`).
-Updating the bridge over Wi-Fi therefore brings new dryer firmware with it; it
-is installed only when you ask. The design is in [../docs/UPDATE.md](../docs/UPDATE.md).
+The bridge carries one HC32 application build. Updating the bridge over Wi-Fi
+therefore brings new dryer firmware with it; it is installed only when you ask.
+When the dryer runs a different version, Home Assistant shows an update for
+**SmartSovol dryer firmware** next to its other updates. The design is in [../docs/UPDATE.md](../docs/UPDATE.md).
 The dryer needs the SmartSovol bootloader, installed once over USB
 (`make full`, see that document).
 
-1. Stop drying. Press **Update dryer firmware**. `Dryer update` says
+1. Stop drying. Press **Install** on the **Dryer firmware** update. It shows
+   installing, and `Dryer update` (also shown in the update's notes) says
    `waiting for dryer`; the dryer restarts into its bootloader and shows a
    4-digit code. `State` reads `updating`.
 2. `Dryer update` says `enter the code shown on the dryer (3 tries left)`. Type
@@ -175,8 +176,9 @@ The dryer needs the SmartSovol bootloader, installed once over USB
    3 s. After 2 minutes without the right one the dryer goes back to its old
    firmware. After 3 wrong codes it does too, and refuses further updates until
    it is power-cycled: unplug it for a few seconds.
-4. `flashing NN%` while the image is written (well under a minute), then
-   `done, now <version>`, and the dryer starts the new firmware.
+4. `flashing NN%` while the image is written (well under a minute; the update
+   shows the same percentage), then `done, now <version>`, and the dryer starts
+   the new firmware. The update then shows the new version as installed.
 
 | Dryer update | meaning |
 |---|---|
@@ -225,7 +227,7 @@ addressed by **name**, case-sensitive, with spaces as `%20`.
 | `/text_sensor/Last%20command` |
 | `/text_sensor/Dryer%20firmware` |
 | `/text_sensor/Dryer%20update` |
-| `/text_sensor/Bundled%20dryer%20firmware` |
+| `/update/Dryer%20firmware` |
 | `/text/Dryer%20update%20code` |
 | `/sensor/Chamber%20temperature` |
 | `/sensor/Humidity` |
@@ -247,7 +249,7 @@ addressed by **name**, case-sensitive, with spaces as `%20`.
 | `/number/Target%20temperature/set?value=60` |
 | `/number/Fan%20speed/set?value=70` |
 | `/number/Remaining%20time/set?value=90` |
-| `/button/Update%20dryer%20firmware/press` |
+| `/update/Dryer%20firmware/install` (only when an update is available) |
 | `/text/Dryer%20update%20code/set?value=1234` |
 | `/button/Cancel%20dryer%20update/press` |
 

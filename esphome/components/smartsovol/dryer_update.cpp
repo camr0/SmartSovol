@@ -210,6 +210,14 @@ void DryerUpdate::replyFrame(uint8_t out[SH01B_REPLY_LEN]) const {
     sh01b_reply_pack(&r, out);
 }
 
+int DryerUpdate::progress() const {
+    if (phase_ != UpdatePhase::Sending)
+        return -1;
+    const uint32_t len = status_.image_len != 0 ? status_.image_len : image_.len;
+    const uint32_t pct = len != 0 ? status_.want_offset * 100u / len : 0;
+    return static_cast<int>(pct > 99 ? 99 : pct);
+}
+
 void DryerUpdate::describe(char *out, size_t size) const {
     switch (phase_) {
         case UpdatePhase::Idle: snprintf(out, size, "idle"); break;
@@ -222,12 +230,7 @@ void DryerUpdate::describe(char *out, size_t size) const {
                      tries == 1 ? "try" : "tries");
             break;
         }
-        case UpdatePhase::Sending: {
-            const uint32_t len = status_.image_len != 0 ? status_.image_len : image_.len;
-            uint32_t pct = len != 0 ? status_.want_offset * 100u / len : 0;
-            snprintf(out, size, "flashing %u%%", static_cast<unsigned>(pct > 99 ? 99 : pct));
-            break;
-        }
+        case UpdatePhase::Sending: snprintf(out, size, "flashing %d%%", progress()); break;
         case UpdatePhase::Done: snprintf(out, size, "done, now %u.%u", image_.major, image_.minor); break;
         case UpdatePhase::Failed: snprintf(out, size, "%s", failureText(failure_)); break;
     }

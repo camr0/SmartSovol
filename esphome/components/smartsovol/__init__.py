@@ -9,7 +9,7 @@ import struct
 import zlib
 
 import esphome.codegen as cg
-from esphome import pins
+from esphome import external_files, pins
 from esphome.components import (
     binary_sensor,
     button,
@@ -57,6 +57,7 @@ AUTO_LOAD = [
 # A git external_components source clones the whole repo, so this works there too.
 PROTOCOL_DIR = Path(__file__).resolve().parents[3] / "protocol"
 
+DOMAIN = "smartsovol"
 CONF_SDA = "sda"
 CONF_SCL = "scl"
 CONF_DRYER_FIRMWARE_FILE = "dryer_firmware_file"
@@ -155,7 +156,14 @@ def load_dryer_image(path):
 
 
 def _dryer_firmware_file(value):
-    path = CORE.relative_config_path(cv.string(value)).resolve()
+    value = cv.string(value)
+    if value.startswith(("https://", "http://")):
+        # A release asset, for configs without a checkout. Cached; offline
+        # builds reuse the last download.
+        path = external_files.compute_local_file_path(DOMAIN, cv.url(value))
+        external_files.download_content(value, path)
+    else:
+        path = CORE.relative_config_path(value).resolve()
     load_dryer_image(path)
     return str(path)
 
@@ -169,7 +177,8 @@ def _schema():
         cv.GenerateID(): cv.declare_id(SmartSovol),
         cv.Required(CONF_SDA): pins.internal_gpio_output_pin_number,
         cv.Required(CONF_SCL): pins.internal_gpio_output_pin_number,
-        # The HC32 app binary to offer the dryer, relative to this YAML file.
+        # The HC32 app binary to offer the dryer: a path relative to this YAML
+        # file, or an https:// URL such as a release's sovol_sh01_app.bin.
         cv.Optional(CONF_DRYER_FIRMWARE_FILE): _dryer_firmware_file,
         cv.GenerateID(CONF_IMAGE_ID): cv.declare_id(cg.uint8),
         # DISABLED: restoring a switch state at boot would send START or STOP.

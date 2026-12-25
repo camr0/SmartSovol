@@ -66,11 +66,13 @@ esphome -s board esp32-s3-devkitc-1 -s sda_pin GPIO8 -s scl_pin GPIO9 run smarts
 Without a checkout (for example in the ESPHome add-on), copy `smartsovol.yaml`,
 replace the `local` source with the `github://` one shown in it, and add the
 secrets. The source clones the whole repository; the component needs
-`protocol/sh01_remote.h` from it. Point `dryer_firmware_file` at a copy of
-`sovol_sh01_app.bin` next to your YAML, or delete those lines.
+`protocol/sh01_remote.h` from it. Point `dryer_firmware_file` at the
+`sovol_sh01_app.bin` of the release you build from (its download URL, or a
+copy next to your YAML), or delete those lines.
 
 The component takes the two pins and, optionally, the dryer firmware to offer
-(a path relative to the YAML file):
+(a path relative to the YAML file, or an `https://` URL, downloaded at build
+time and cached):
 
 ```yaml
 smartsovol:

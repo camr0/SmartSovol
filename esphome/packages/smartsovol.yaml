@@ -4,7 +4,7 @@
 # and adds external_components, the dryer firmware, security and OTA.
 substitutions:
   # The release this tree becomes: the git tag v<this>. Also named in
-  # CHANGELOG.md; tools/release/check_version.py checks both.
+  # CHANGELOG.md; `tools/release/release.py check` checks both.
   smartsovol_version: "0.1.0"
 
 esphome:

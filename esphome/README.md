@@ -141,17 +141,26 @@ take the API key at runtime. So:
   installs a release only when you press **Install** in Home Assistant. The
   image's MD5 is checked, and ESP-IDF refuses any image not signed with the
   project's RSA-3072 release key, whichever way it arrives. There is no OTA
-  port to upload firmware over Wi-Fi. Anyone who holds the release key (a
-  GitHub Actions secret of this repository) can sign images.
+  port. The only other way to upload firmware over Wi-Fi is the setup
+  network's page, and only while that network is up (see below). Anyone who
+  holds the release key (a GitHub Actions secret of this repository, in its
+  `release` environment) can sign images.
+- **No going back over Wi-Fi.** The bridge refuses a signed image older than
+  the one it runs (`enable_ota_downgrade_protection`), so nobody can put back
+  an old release with a fixed bug. Reinstalling the same release still works.
+  To roll back, flash the older release's `smartsovol-<version>-<chip>.factory.bin`
+  from its GitHub release over USB, for example with
+  [ESPHome Web](https://web.esphome.io/).
 - **No web page and no REST API.** ESPHome compiles the web login into the
   firmware, so a public image would give every bridge the same password, or
   none. Without them Klipper/Moonraker can't reach the bridge: use your own build
   for that.
-- **The setup network `SmartSovol-Setup` is open.** Its page sets Wi-Fi only
-  (an uploaded image still needs the signature). It comes up only when the
-  saved network can't be reached. Anyone in range then can point the bridge at
-  another network, which takes it offline; they can't control it without the
-  API key.
+- **The setup network `SmartSovol-Setup` is open.** It comes up only when the
+  saved network can't be reached. Its page sets Wi-Fi and also takes a
+  firmware upload, which the bridge installs only if the release key signed it
+  and it is not older than the running release. Anyone in range then can point
+  the bridge at another network, which takes it offline; they can't control it
+  without the API key.
 - Wi-Fi credentials and the API key are stored unencrypted on the ESP32, and
   anyone with the board on USB can replace its firmware.
 

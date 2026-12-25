@@ -40,6 +40,9 @@ esp32:
       signed_ota_verification:
         signing_key: ${ota_signing_key}
         signing_scheme: rsa3072
+      # Refuses a signed image older than project.version, so an old release
+      # with a fixed bug can't be put back. Going back takes USB.
+      enable_ota_downgrade_protection: true
 
 # Home Assistant sets the key when you add the device.
 api:
@@ -55,7 +58,9 @@ dashboard_import:
 
 http_request:
 
-# The only way in over the network: signed images from the manifest below.
+# Updates from the manifest below. The setup network's page (captive_portal,
+# only while that network is up) also takes an upload. Both accept only images
+# signed with the release key, and not older than this one.
 ota:
   - platform: http_request
 

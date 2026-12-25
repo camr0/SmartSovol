@@ -37,32 +37,43 @@ typedef struct {
  * only if all four words are right and the CRC-32 over the image matches. */
 #define SH01B_RECORD_MAGIC   0x50415353u /* "SSAP" */
 
-/* Mailbox: last 8 bytes of RAM, outside every stack and .bss. Word 0 holds a
- * magic, word 1 its complement, so RAM garbage after power-up reads as empty.
- * Update request: the app writes SH01B_MAILBOX_MAGIC, then resets; the
- * bootloader clears it on entry.
- * Lockout: after SH01B_CODE_TRIES wrong codes the bootloader writes
- * SH01B_LOCK_MAGIC. RAM keeps it through resets, not through a power cycle.
- * While it is there the app refuses ENTER_UPDATE (SH01R_RES_LOCKED) and the
- * bootloader shows no codes. It takes the words an update request would use,
- * so the two never coexist; nothing but a power cycle clears it. */
+/* Kept RAM: the last 16 bytes, outside every stack, .data and .bss (both
+ * linker scripts end RAM at SH01B_RAM_KEPT). Resets keep it; a power cycle
+ * leaves garbage. Each record is a word and its complement, so garbage reads
+ * as empty.
+ *
+ * Misses, at SH01B_MISSES_ADDR: wrong codes since power-up. Word 0 the count,
+ * word 1 its complement; garbage reads as 0. The bootloader adds each miss
+ * before it shows the next code. At SH01B_CODE_TRIES updates are locked out:
+ * the app refuses ENTER_UPDATE (SH01R_RES_LOCKED) and the bootloader shows no
+ * codes. Only a power cycle clears it.
+ *
+ * Mailbox, at SH01B_MAILBOX_ADDR: an update request. The app writes
+ * SH01B_MAILBOX_MAGIC and its complement, then resets; the bootloader clears
+ * it on entry. */
+#define SH01B_RAM_KEPT       0x20000FF0u
+#define SH01B_MISSES_ADDR    0x20000FF0u
 #define SH01B_MAILBOX_ADDR   0x20000FF8u
 #define SH01B_MAILBOX_MAGIC  0x54445055u /* "UPDT" */
-#define SH01B_LOCK_MAGIC     0x4B434F4Cu /* "LOCK" */
+
+static inline uint32_t sh01b_misses(const volatile uint32_t *words) {
+    uint32_t count = words[0];
+    return words[1] == ~count ? count : 0u;
+}
 
 /* ---- Timing ---- */
 #define SH01B_POLL_IDLE_MS   20u    /* between exchanges while waiting for a code */
 #define SH01B_POLL_DATA_MS   2u     /* between exchanges while receiving */
 #define SH01B_CODE_TIMEOUT_MS 120000u /* no right code by then: back to the app */
 #define SH01B_DATA_TIMEOUT_MS 10000u  /* no progress by then: transfer failed */
-#define SH01B_CODE_TRIES     3u
+#define SH01B_CODE_TRIES     3u      /* wrong codes per power cycle */
 
 /* ---- Status frame: bootloader writes it to the ESP32 (master write) ---- */
 #define SH01B_STATUS_MAGIC   0xB0u
 #define SH01B_STATUS_LEN     16u
 
 typedef enum {
-    SH01B_STATE_WAIT_CODE = 1, /* a code is on the display; detail = tries left */
+    SH01B_STATE_WAIT_CODE = 1, /* a code is on the display; detail = tries left until a power cycle */
     SH01B_STATE_RECEIVING = 2, /* code accepted; want_offset is the next chunk */
     SH01B_STATE_DONE      = 3, /* image written and verified; app starts next */
     SH01B_STATE_FAILED    = 4  /* detail = sh01b_fail_t */
@@ -70,7 +81,7 @@ typedef enum {
 
 typedef enum {
     SH01B_FAIL_NONE     = 0,
-    SH01B_FAIL_CODE     = 1, /* out of tries; locked until a power cycle */
+    SH01B_FAIL_CODE     = 1, /* out of tries: locked until a power cycle */
     SH01B_FAIL_TIMEOUT  = 2, /* no code, or no data progress, in time */
     SH01B_FAIL_HEADER   = 3, /* image length/version unacceptable */
     SH01B_FAIL_FLASH    = 4, /* erase/program/readback error */

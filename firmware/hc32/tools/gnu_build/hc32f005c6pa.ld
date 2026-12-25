@@ -5,7 +5,7 @@ ENTRY(Reset_Handler)
 MEMORY
 {
     FLASH (rx)  : ORIGIN = 0x00001800, LENGTH = 0x00005600 /* SH01B_APP_BASE, SH01B_APP_MAX */
-    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 0x00000FF8 /* below SH01B_MAILBOX_ADDR */
+    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 0x00000FF0 /* below SH01B_RAM_KEPT */
 }
 
 _estack = ORIGIN(RAM) + LENGTH(RAM);
@@ -71,4 +71,5 @@ SECTIONS
 ASSERT(ORIGIN(FLASH) % 256 == 0, "vector table must be 256-byte aligned")
 ASSERT(app_info == ORIGIN(FLASH) + 0xC0, "app info must sit at SH01B_APP_BASE + SH01B_INFO_OFFSET")
 ASSERT(_ebss <= ORIGIN(RAM) + LENGTH(RAM), "RAM overflow")
+ASSERT(_estack <= 0x20000FF0, "stack would reach the kept RAM (SH01B_RAM_KEPT)")
 ASSERT(SIZEOF(.isr_vector) + SIZEOF(.text) + SIZEOF(.ARM.exidx) + SIZEOF(.data) <= LENGTH(FLASH), "application overlaps the app record")

@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 #define SH01_BOOT_MAJOR 1u
-#define SH01_BOOT_MINOR 1u
+#define SH01_BOOT_MINOR 2u
 /* A code must be on the display this long before a guess counts: nobody reads
  * and types four digits faster, and it slows guessing by a compromised bridge. */
 #define SH01_BOOT_CODE_MIN_MS 3000u
@@ -27,6 +27,8 @@ typedef struct {
 
 /* Committed app record and CRC-32 over the image both match. */
 bool boot_app_valid(void);
+/* SH01B_CODE_TRIES wrong codes since power-up: no more codes until a power cycle. */
+bool boot_locked(void);
 void boot_begin(boot_t *b, uint32_t now);
 /* One exchange with the bridge, then whatever the reply asks for. */
 boot_next_t boot_step(boot_t *b, uint32_t now);
@@ -44,9 +46,9 @@ void boot_port_show_code(const uint8_t code[SH01B_CODE_LEN]);
 void boot_port_show_progress(uint8_t percent);
 /* NONE: done. SH01B_FAIL_CODE: locked out. Anything else: failed. */
 void boot_port_show_result(sh01b_fail_t fail);
-/* The lockout in the mailbox (sh01_boot.h): read, and set. */
-bool boot_port_locked(void);
-void boot_port_lock(void);
+/* Wrong codes since power-up, kept in RAM through resets (SH01B_MISSES_ADDR). */
+uint32_t boot_port_misses(void);
+void boot_port_set_misses(uint32_t misses);
 /* Called during long Flash loops (watchdog). */
 void boot_port_busy(void);
 #endif

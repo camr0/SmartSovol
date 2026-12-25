@@ -4,7 +4,7 @@ ENTRY(Reset_Handler)
 MEMORY
 {
     FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 0x00001800 /* up to SH01B_APP_BASE */
-    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 0x00000FF8 /* below SH01B_MAILBOX_ADDR */
+    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 0x00000FF0 /* below SH01B_RAM_KEPT */
 }
 
 _estack = ORIGIN(RAM) + LENGTH(RAM);
@@ -62,4 +62,5 @@ SECTIONS
 }
 
 ASSERT(_ebss <= ORIGIN(RAM) + LENGTH(RAM), "RAM overflow")
+ASSERT(_estack <= 0x20000FF0, "stack would reach the kept RAM (SH01B_RAM_KEPT)")
 ASSERT(LOADADDR(.data) + SIZEOF(.data) <= 0x1800, "bootloader exceeds 6 KB (SH01B_APP_BASE)")

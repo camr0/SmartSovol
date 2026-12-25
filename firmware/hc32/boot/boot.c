@@ -34,7 +34,7 @@ static bool image_plausible(uint32_t length) {
     uint32_t sp = boot_port_read32(SH01B_APP_BASE), reset = boot_port_read32(SH01B_APP_BASE + 4u);
     return length >= SH01B_INFO_OFFSET + sizeof(sh01b_app_info_t) &&
            boot_port_read32(SH01B_APP_BASE + SH01B_INFO_OFFSET) == SH01B_INFO_MAGIC &&
-           sp > 0x20000000u && sp <= SH01B_MAILBOX_ADDR && (reset & 1u) &&
+           sp > 0x20000000u && sp <= SH01B_RAM_KEPT && (reset & 1u) &&
            reset > SH01B_APP_BASE && reset < SH01B_APP_BASE + length;
 }
 
@@ -53,23 +53,23 @@ static void new_code(boot_t *b, uint32_t now) {
     boot_port_show_code(b->code);
 }
 
+bool boot_locked(void) { return boot_port_misses() >= SH01B_CODE_TRIES; }
+
+/* Offers what is left of this power cycle's tries; the caller checks some are. */
 static void wait_for_code(boot_t *b, uint32_t now) {
     b->status.state = SH01B_STATE_WAIT_CODE;
-    b->status.detail = SH01B_CODE_TRIES;
+    b->status.detail = (uint8_t)(SH01B_CODE_TRIES - boot_port_misses());
     b->status.want_offset = 0u;
     b->status.image_len = 0u;
     b->deadline = now + SH01B_CODE_TIMEOUT_MS;
     new_code(b, now);
 }
 
-/* DONE or FAILED, judged on what Flash now holds. Out of tries locks updates
- * out until a power cycle. */
+/* DONE or FAILED, judged on what Flash now holds. */
 static void finish(boot_t *b, uint32_t now, sh01b_fail_t fail) {
     b->status.flags = boot_app_valid() ? SH01B_FLAG_APP_VALID : 0u;
     if (fail == SH01B_FAIL_NONE && !b->status.flags)
         fail = SH01B_FAIL_FLASH;
-    if (fail == SH01B_FAIL_CODE)
-        boot_port_lock();
     b->status.state = fail == SH01B_FAIL_NONE ? SH01B_STATE_DONE : SH01B_STATE_FAILED;
     b->status.detail = (uint8_t)fail;
     b->deadline = now + SH01_BOOT_REPORT_MS;
@@ -83,7 +83,7 @@ void boot_begin(boot_t *b, uint32_t now) {
     b->status.boot_major = SH01_BOOT_MAJOR;
     b->status.boot_minor = SH01_BOOT_MINOR;
     b->status.flags = boot_app_valid() ? SH01B_FLAG_APP_VALID : 0u;
-    if (boot_port_locked())
+    if (boot_locked())
         finish(b, now, SH01B_FAIL_CODE);
     else
         wait_for_code(b, now);
@@ -124,12 +124,16 @@ static void code_entered(boot_t *b, const sh01b_reply_t *r, uint32_t now) {
         accept(b, r, now);
         return;
     }
+    /* Counted before anything else, so no reset or session can undo it. */
+    boot_port_set_misses(boot_port_misses() + 1u);
     for (unsigned i = 0u; i < SH01B_CODE_LEN; ++i)
         b->rejected[i] = r->code[i];
-    if (--b->status.detail)
-        new_code(b, now);
-    else
+    if (boot_locked()) {
         finish(b, now, SH01B_FAIL_CODE);
+        return;
+    }
+    b->status.detail = (uint8_t)(SH01B_CODE_TRIES - boot_port_misses());
+    new_code(b, now);
 }
 
 static void commit(boot_t *b, uint32_t now) {
@@ -195,7 +199,7 @@ boot_next_t boot_step(boot_t *b, uint32_t now) {
             return BOOT_START_APP;
         /* Recovery: nothing else to start. Locked out: no code until a power
          * cycle, FAILED/CODE reported meanwhile. */
-        if (b->status.detail != SH01B_FAIL_CODE)
+        if (!boot_locked())
             wait_for_code(b, now);
         break;
     }

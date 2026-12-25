@@ -26,13 +26,13 @@ uint32_t boot_port_random(void) { return 1u; }
 void boot_port_show_code(const uint8_t *c) { (void)c; }
 void boot_port_show_progress(uint8_t p) { (void)p; }
 void boot_port_show_result(sh01b_fail_t f) { (void)f; }
-bool boot_port_locked(void) { return false; }
-void boot_port_lock(void) { refuse("lock"); }
+uint32_t boot_port_misses(void) { return 0u; }
+void boot_port_set_misses(uint32_t n) { (void)n, refuse("count a miss"); }
 void boot_port_busy(void) {}
 
 static bool vectors_ok(uint32_t base, uint32_t end) {
     uint32_t sp = boot_port_read32(base), reset = boot_port_read32(base + 4u);
-    return sp > 0x20000000u && sp <= SH01B_MAILBOX_ADDR && sp % 4u == 0u && (reset & 1u) &&
+    return sp > 0x20000000u && sp <= SH01B_RAM_KEPT && sp % 4u == 0u && (reset & 1u) &&
            reset > base && reset < end;
 }
 

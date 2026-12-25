@@ -75,11 +75,12 @@ void boot_port_show_result(sh01b_fail_t fail) {
     lcd_text(fail == SH01B_FAIL_NONE ? "donE" : fail == SH01B_FAIL_CODE ? "LoC" : "FAIL");
 }
 
+static volatile uint32_t *const misses = (volatile uint32_t *)SH01B_MISSES_ADDR;
 static volatile uint32_t *const mailbox = (volatile uint32_t *)SH01B_MAILBOX_ADDR;
-bool boot_port_locked(void) { return mailbox[0] == SH01B_LOCK_MAGIC && mailbox[1] == ~SH01B_LOCK_MAGIC; }
-void boot_port_lock(void) {
-    mailbox[0] = SH01B_LOCK_MAGIC;
-    mailbox[1] = ~SH01B_LOCK_MAGIC;
+uint32_t boot_port_misses(void) { return sh01b_misses(misses); }
+void boot_port_set_misses(uint32_t count) {
+    misses[0] = count;
+    misses[1] = ~count;
 }
 
 /* As after a reset, but with heater and fan pins already driven off. */
@@ -94,7 +95,7 @@ __attribute__((noreturn)) static void start_app(void) {
     __builtin_unreachable();
 }
 
-/* Clears a request, and nothing else: a lockout stays until a power cycle. */
+/* Clears a request. The misses stay until a power cycle. */
 static bool update_requested(void) {
     if (mailbox[0] != SH01B_MAILBOX_MAGIC || mailbox[1] != ~SH01B_MAILBOX_MAGIC)
         return false;
@@ -116,7 +117,7 @@ int32_t main(void) {
     last_tick = SysTick->VAL;
 
     /* A lockout beats a request (the app makes none while locked). */
-    if ((boot_port_locked() || !update_requested()) && boot_app_valid())
+    if ((boot_locked() || !update_requested()) && boot_app_valid())
         start_app();
 
     while (millis() < GRACE_MS) {

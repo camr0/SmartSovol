@@ -11,6 +11,17 @@ A bridge release always works with older dryer firmware: the normal link stays
 protocol v2, and new dryer firmware is installed only when someone approves it
 at the dryer.
 
+## 0.1.2, dryer firmware 1.2
+
+Bridge only; the dryer firmware is unchanged.
+
+- Start temperature, Start fan and Start duration move from Controls to
+  Configuration in Home Assistant. They set what **Drying** starts with;
+  Controls now holds only the live settings.
+- The **Cancel dryer update** button is gone. Before M is held, the power key
+  on the dryer cancels (or wait 2 minutes); once flashing starts, an update
+  should run to the end.
+
 ## 0.1.1, dryer firmware 1.2
 
 A test release for the update path. Nothing changes in how the bridge or the

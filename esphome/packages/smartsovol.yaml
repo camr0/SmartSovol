@@ -5,7 +5,7 @@
 substitutions:
   # The release this tree becomes: the git tag v<this>. Also named in
   # CHANGELOG.md; `tools/release/release.py check` checks both.
-  smartsovol_version: "0.1.1"
+  smartsovol_version: "0.1.2"
 
 esphome:
   name: smartsovol

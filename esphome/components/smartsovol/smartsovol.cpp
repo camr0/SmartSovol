@@ -37,7 +37,7 @@ void CancelUpdateButton::press_action() { this->parent_->cancel_update(); }
 
 // Short: Home Assistant keeps 255 characters, and the status is appended.
 static const char *const UPDATE_SUMMARY = "Stop drying first. The dryer restarts and shows a 4-digit code: "
-                                          "type it into \"Dryer update code\".";
+                                          "type it into \"Dryer update code\", under Configuration on the device page.";
 
 void DryerFirmwareUpdate::set_latest(uint8_t major, uint8_t minor) {
     char version[8];

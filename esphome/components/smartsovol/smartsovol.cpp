@@ -42,6 +42,7 @@ static const char *const UPDATE_SUMMARY = "Stop drying first. The dryer restarts
 void DryerFirmwareUpdate::set_latest(uint8_t major, uint8_t minor) {
     char version[8];
     snprintf(version, sizeof version, "%u.%u", major, minor);
+    this->latest_ = major << 8 | minor;
     this->update_info_.latest_version = version;
     this->update_info_.title = "SmartSovol dryer firmware";
     this->update_info_.summary = UPDATE_SUMMARY;
@@ -52,13 +53,17 @@ void DryerFirmwareUpdate::follow(const char *installed, bool active, int progres
     // empty installed version would read as "update available".
     if (installed[0] == '\0')
         return;
+    // Offered only if newer, compared as numbers like Home Assistant does (1.10
+    // is after 1.9): a dryer with a newer USB-flashed build isn't offered this.
+    unsigned major = 0, minor = 0;
+    sscanf(installed, "%u.%u", &major, &minor);
     update::UpdateState state;
     if (active)
         state = update::UPDATE_STATE_INSTALLING;
-    else if (this->update_info_.latest_version == installed)
-        state = update::UPDATE_STATE_NO_UPDATE;
-    else
+    else if (this->latest_ > (major << 8 | minor))
         state = update::UPDATE_STATE_AVAILABLE;
+    else
+        state = update::UPDATE_STATE_NO_UPDATE;
     std::string summary = UPDATE_SUMMARY;
     if (status[0] != '\0')
         summary.append("\n\nDryer update: ").append(status);

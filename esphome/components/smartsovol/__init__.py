@@ -157,7 +157,11 @@ def load_dryer_image(path):
 
 def _dryer_firmware_file(value):
     value = cv.string(value)
-    if value.startswith(("https://", "http://")):
+    if value.startswith("http://"):
+        # Nothing authenticates the download: the image check only catches
+        # the wrong file.
+        raise cv.Invalid("dryer_firmware_file must be an https:// URL or a path")
+    if value.startswith("https://"):
         # A release asset, for configs without a checkout. Cached; offline
         # builds reuse the last download.
         path = external_files.compute_local_file_path(DOMAIN, cv.url(value))

@@ -79,6 +79,9 @@ public:
     void follow(const char *installed, bool active, int progress, const char *status);
     void perform(bool force) override;
     void check() override {}
+
+protected:
+    uint16_t latest_ = 0; // major << 8 | minor
 };
 
 // "Dryer update code": the code the dryer shows.

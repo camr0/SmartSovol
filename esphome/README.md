@@ -218,9 +218,9 @@ meanwhile. The new release may bring new dryer firmware, which shows up as the
 | Dryer online, Heater, Fan running | binary sensor | |
 | Dryer firmware | text sensor | `<major>.<minor>` |
 | Dryer firmware | update | installed = the dryer's firmware, latest = the one this bridge carries. Unknown until the bridge has heard the dryer. Install always asks the dryer, and a refusal shows in its notes and in `Dryer update`; see below. Only with `dryer_firmware_file`, like the three below |
-| Dryer update code | text | the 4-digit code the dryer shows |
-| Cancel dryer update | button | |
-| Dryer update | text sensor | progress, see below |
+| Dryer update code | text | the 4-digit code the dryer shows. Under *Configuration* |
+| Cancel dryer update | button | under *Configuration* |
+| Dryer update | text sensor | progress, see below. Under *Diagnostic* |
 
 The dryer is **offline** after 10 s without a status frame. Values then become
 unknown, but `Drying` keeps its last state: losing the link doesn't stop a cycle.
@@ -267,7 +267,8 @@ The dryer needs the SmartSovol bootloader, installed once over USB
    `waiting for dryer`; the dryer restarts into its bootloader and shows a
    4-digit code. `State` reads `updating`.
 2. `Dryer update` says `enter the code shown on the dryer (3 tries left)`. Type
-   the code into **Dryer update code**. The code proves that whoever approves
+   the code into **Dryer update code** (under *Configuration* on the device
+   page). The code proves that whoever approves
    the update can see the dryer; it never leaves the dryer.
 3. A wrong code costs a try and the dryer shows a new one. Pressing any key
    on the dryer cancels the update and returns to the old firmware. You can type a code
@@ -275,7 +276,7 @@ The dryer needs the SmartSovol bootloader, installed once over USB
    3 s. After 2 minutes without the right one the dryer goes back to its old
    firmware. After 3 wrong codes it does too, and refuses further updates until
    it is power-cycled: unplug it for a few seconds.
-4. `flashing NN%` while the image is written (well under a minute; the update
+4. `flashing NN%` while the image is written (about two minutes; the update
    shows the same percentage), then `done, now <version>`, and the dryer starts
    the new firmware. The update then shows the new version as installed.
 

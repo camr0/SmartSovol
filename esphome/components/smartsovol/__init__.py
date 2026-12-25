@@ -32,6 +32,7 @@ from esphome.const import (
     DEVICE_CLASS_HUMIDITY,
     DEVICE_CLASS_RUNNING,
     DEVICE_CLASS_TEMPERATURE,
+    ENTITY_CATEGORY_CONFIG,
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
     UNIT_CELSIUS,
@@ -209,16 +210,21 @@ def _schema():
         "Dryer firmware",
         update.update_schema(DryerFirmwareUpdate, device_class="firmware"),
     )
-    schema |= _entity("dryer_update", "Dryer update", text_sensor.text_sensor_schema(icon="mdi:update"))
+    # Used only during an update, so kept off the device's Controls list.
+    schema |= _entity(
+        "dryer_update",
+        "Dryer update",
+        text_sensor.text_sensor_schema(icon="mdi:update", entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    )
     schema |= _entity(
         "cancel_dryer_update",
         "Cancel dryer update",
-        button.button_schema(CancelUpdateButton, icon="mdi:update"),
+        button.button_schema(CancelUpdateButton, icon="mdi:update", entity_category=ENTITY_CATEGORY_CONFIG),
     )
     schema |= _entity(
         "dryer_update_code",
         "Dryer update code",
-        text.text_schema(UpdateCodeText, icon="mdi:numeric", mode="TEXT"),
+        text.text_schema(UpdateCodeText, icon="mdi:numeric", mode="TEXT", entity_category=ENTITY_CATEGORY_CONFIG),
     )
     return cv.Schema(schema).extend(cv.COMPONENT_SCHEMA)
 

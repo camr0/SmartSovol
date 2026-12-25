@@ -98,8 +98,9 @@ only when its code changes. [CHANGELOG.md](CHANGELOG.md) lists both.
    dryer keeps drying meanwhile.
 3. If the new bridge carries newer dryer firmware, **Dryer firmware** shows as
    an update. Stop drying and press Install. The dryer restarts into update
-   mode and shows a 4-digit code: type it into **Dryer update code**. The
-   update writes in under a minute, and the dryer starts the new firmware.
+   mode and shows a 4-digit code: type it into **Dryer update code**, under
+   *Configuration* on the device page. The update writes in about two minutes,
+   and the dryer starts the new firmware.
 
 A newer bridge always works with older dryer firmware, so installing the
 dryer update is up to you. A bridge you build yourself never updates from

@@ -63,7 +63,7 @@ jobs:
           - config: smartsovol-release.yaml
             chip: ESP32-S3
             cache: esp32s3
-            substitutions: -s board esp32-s3-devkitc-1 -s sda_pin GPIO8 -s scl_pin GPIO9
+            substitutions: -s board esp32-s3-devkitc-1 -s sda_pin GPIO8 -s scl_pin GPIO9 -s adopt_file smartsovol-adopt-s3.yaml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Each YAML embeds the dryer firmware: build it here instead of waiting

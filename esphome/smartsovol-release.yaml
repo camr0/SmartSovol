@@ -15,6 +15,9 @@ substitutions:
   # if the same key signed it.
   ota_signing_key: ota-signing-key.pem
   pages_url: https://camr0.github.io/SmartSovol
+  # What the dashboard's "Take control" starts from: one per chip, since it
+  # keeps the board and pins.
+  adopt_file: smartsovol-adopt.yaml
 
 packages:
   smartsovol: !include packages/smartsovol.yaml
@@ -54,7 +57,7 @@ provisioning:
 
 # "Take control" in the ESPHome dashboard starts from this file.
 dashboard_import:
-  package_import_url: github://camr0/SmartSovol/esphome/smartsovol-adopt.yaml@v${smartsovol_version}
+  package_import_url: github://camr0/SmartSovol/esphome/${adopt_file}@v${smartsovol_version}
 
 http_request:
 

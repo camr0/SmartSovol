@@ -59,7 +59,7 @@ security, updates and where the component comes from:
 |---|---|---|
 | `smartsovol.yaml` | you, with a checkout | you build and install them |
 | `smartsovol-release.yaml` | the release workflow only | Home Assistant offers each GitHub release |
-| `smartsovol-adopt.yaml` | the ESPHome dashboard's *Take control* of a prebuilt bridge | you move its git tag |
+| `smartsovol-adopt.yaml`, `smartsovol-adopt-s3.yaml` | the ESPHome dashboard's *Take control* of a prebuilt bridge | you move its git tag |
 
 Never install the prebuilt image over your own build: it would then update
 itself from GitHub with generic settings and drop yours.
@@ -113,7 +113,8 @@ be combined with ESPHome's `i2c:`.
 ### Take control of a prebuilt bridge
 
 The ESPHome dashboard lists a prebuilt bridge as discovered. *Take control*
-writes a config that includes `smartsovol-adopt.yaml` from the release tag,
+writes a config that includes `smartsovol-adopt.yaml` (`smartsovol-adopt-s3.yaml`
+on an ESP32-S3) from the release tag,
 with a new API key and your Wi-Fi secrets. Add `ap_password` to the
 dashboard's secrets, then install over USB once: the prebuilt image accepts
 only updates signed with the release key. After that the dashboard updates it

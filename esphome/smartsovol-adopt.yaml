@@ -8,8 +8,8 @@
 # Add ap_password (8 characters or more) to the dashboard's secrets: the setup
 # network's page can upload firmware, and your build is not signed.
 #
-# An ESP32-S3 needs board esp32-s3-devkitc-1, sda_pin GPIO8 and scl_pin GPIO9
-# in your config's substitutions.
+# This one is for the ESP32-C3. A prebuilt ESP32-S3 bridge points the dashboard
+# at smartsovol-adopt-s3.yaml instead.
 substitutions:
   board: esp32-c3-devkitm-1
   sda_pin: GPIO0

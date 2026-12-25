@@ -90,7 +90,8 @@ wrong code.
 ## Update flow
 
 1. Home Assistant: press **Update dryer firmware**. The bridge sends
-   `SH01R_OP_ENTER_UPDATE`. The app refuses it while drying (BAD_STATE).
+   `SH01R_OP_ENTER_UPDATE`. The app refuses it while drying (BAD_STATE) and
+   in a latched fault (FAULT), which the reboot would otherwise clear.
    Otherwise it acks OK, keeps answering until that ack has gone out in a
    status frame, writes the mailbox and resets.
 2. The bootloader picks a random session and a random 4-digit code, shows the

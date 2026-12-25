@@ -12,7 +12,7 @@ The I²C master half of [PROTOCOL.md](PROTOCOL.md). The wire layout is
 | `SET_TEMP` | as `START` | `DRYING` |
 | `SET_FAN` | as `START` | `DRYING` |
 | `SET_REMAINING` | any whole minute, 1–5760 | `DRYING` |
-| `ENTER_UPDATE` | none | any state except `DRYING`, including `FAULT` |
+| `ENTER_UPDATE` | none | any state except `DRYING` and `FAULT` |
 
 Nothing is rounded. Fields an op does not use are ignored.
 
@@ -38,9 +38,10 @@ Results:
 - `STOP` is the panel's 1.5 s POWER hold: loads off, screen off, temperature and
   time back to 40 °C / 6 h, fan speed kept. It also turns off a `STANDBY` dryer
   and cancels a pending power-loss resume.
-- **A latched fault can only be cleared at the panel.** `START`, `STOP` and
-  `SET_*` all answer `FAULT`. Heating is already off, and a remote `STOP` would
-  otherwise clear the latch and let a following `START` restart unattended.
+- **A latched fault can only be cleared at the panel.** `START`, `STOP`,
+  `SET_*` and `ENTER_UPDATE` all answer `FAULT`. Heating is already off, and a
+  remote `STOP` or reboot would otherwise clear the latch and let a following
+  `START` restart unattended.
 - `START` and `STOP` save to Flash at once. `SET_TEMP`, `SET_FAN` and
   `SET_REMAINING` change RAM only; the 60 s checkpoint persists them, so remote
   edits add no Flash wear. A power cut before that checkpoint resumes the
@@ -50,7 +51,8 @@ Results:
   is the last: once it is written, heater and fan go off, the mailbox is set
   and the dryer resets into the bootloader ([UPDATE.md](UPDATE.md)). If a
   cycle was started at the panel in between, the reboot is dropped. A latched
-  fault does not block it: heating is already off.
+  fault refuses it with `FAULT`: the reboot would clear the latch without
+  anybody at the dryer having seen it.
 - A command runs only if it echoes this boot's `boot_id` (see
   [PROTOCOL.md](PROTOCOL.md)).
 - `boot_id` mixes eight plate-ADC reads, the SysTick counter phase and the

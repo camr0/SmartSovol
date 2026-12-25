@@ -1,5 +1,5 @@
 // Command state machine and status handling for the SH01 remote link
-// (docs/PROTOCOL.md). No Arduino dependencies and not thread-safe: the caller
+// (docs/PROTOCOL.md). No framework dependencies and not thread-safe: the caller
 // passes in the time and provides locking.
 #pragma once
 

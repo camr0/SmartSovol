@@ -2,3 +2,8 @@
 *.bin
 .ghidra-install.log
 firmware/stock/*.hex
+
+# ESPHome
+esphome/secrets.yaml
+.esphome/
+esphome/test/.pio/

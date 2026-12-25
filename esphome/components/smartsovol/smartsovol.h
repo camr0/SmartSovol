@@ -74,7 +74,8 @@ protected:
 class DryerFirmwareUpdate : public update::UpdateEntity, public Parented<SmartSovol> {
 public:
     void set_latest(uint8_t major, uint8_t minor);
-    // installed: "" if unknown. status: the "Dryer update" text, "" before any update.
+    // installed: "" if unknown, then nothing is published. status: the "Dryer
+    // update" text, "" before any update.
     void follow(const char *installed, bool active, int progress, const char *status);
     void perform(bool force) override;
     void check() override {}

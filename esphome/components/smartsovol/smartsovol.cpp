@@ -48,11 +48,13 @@ void DryerFirmwareUpdate::set_latest(uint8_t major, uint8_t minor) {
 }
 
 void DryerFirmwareUpdate::follow(const char *installed, bool active, int progress, const char *status) {
+    // Until the dryer is heard, Home Assistant shows the entity as unknown. An
+    // empty installed version would read as "update available".
+    if (installed[0] == '\0')
+        return;
     update::UpdateState state;
     if (active)
         state = update::UPDATE_STATE_INSTALLING;
-    else if (installed[0] == '\0')
-        state = update::UPDATE_STATE_UNKNOWN;
     else if (this->update_info_.latest_version == installed)
         state = update::UPDATE_STATE_NO_UPDATE;
     else
@@ -73,10 +75,8 @@ void DryerFirmwareUpdate::follow(const char *installed, bool active, int progres
     this->publish_state();
 }
 
-void DryerFirmwareUpdate::perform(bool force) {
-    if (force || this->state_ == update::UPDATE_STATE_AVAILABLE)
-        this->parent_->start_update();
-}
+// Always asks: a refusal (dryer offline, drying, ...) shows in the summary.
+void DryerFirmwareUpdate::perform(bool force) { this->parent_->start_update(); }
 
 void UpdateCodeText::control(const std::string &value) {
     this->parent_->submit_update_code(value);

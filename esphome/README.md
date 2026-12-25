@@ -205,7 +205,7 @@ meanwhile. The new release may bring new dryer firmware, which shows up as the
 | Total time, Error code, Plate NTC | sensor | minutes; E-code; raw ADC mean |
 | Dryer online, Heater, Fan running | binary sensor | |
 | Dryer firmware | text sensor | `<major>.<minor>` |
-| Dryer firmware | update | installed = the dryer's firmware, latest = the one this bridge carries. Install starts an update, see below. Only with `dryer_firmware_file`, like the three below |
+| Dryer firmware | update | installed = the dryer's firmware, latest = the one this bridge carries. Unknown until the bridge has heard the dryer. Install always asks the dryer, and a refusal shows in its notes and in `Dryer update`; see below. Only with `dryer_firmware_file`, like the three below |
 | Dryer update code | text | the 4-digit code the dryer shows |
 | Cancel dryer update | button | |
 | Dryer update | text sensor | progress, see below |
